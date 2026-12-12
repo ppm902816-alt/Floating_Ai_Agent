@@ -5,9 +5,11 @@ out/
 
 # Logs and OS files
 *.log
+*.tmp
 npm-debug.log*
 .DS_Store
 Thumbs.db
+.vscode/
 
 # Environment / API secrets
 .env

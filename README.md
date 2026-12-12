@@ -1,72 +1,73 @@
-# Floating 3D AI Desktop Avatar (Gemini Live)
+# Ganpat — Floating 3D AI Desktop Companion (Gemini Live)
 
-A floating, transparent, always-on-top 3D AI desktop companion built with **Electron**, **Vite**, **Three.js**, **@met4citizen/talkinghead**, and the **Gemini Live API** (`models/gemini-2.5-flash-native-audio-preview`).
+A transparent, always-on-top 3D AI desktop assistant built with **Electron**, **Vite**, **Three.js**, **@met4citizen/talkinghead**, and the **Gemini Live API** (`BidiGenerateContent` with `models/gemini-2.5-flash-native-audio-preview-12-2025`).
 
-It watches your screen silently in real time, listens to your microphone, and responds with low-latency voice and synchronized Oculus Viseme lip-syncing.
-
----
-
-## Features
-
-- **Transparent Always-On-Top Overlay:** Frameless `380x500` resizable Electron window with Three.js `Raycaster` click-through transparency—empty background clicks pass through to your desktop apps, while hovering or dragging the 3D avatar captures pointer events smoothly.
-- **Silent Screen Awareness:** Uses Electron's `setDisplayMediaRequestHandler` + `desktopCapturer` to capture your screen silently (without a system picker dialog) and streams resized `<=1024px` JPEG frames every 1.5 seconds via `realtimeInput.video`.
-- **Real-Time Voice Input (`AudioWorklet`):** Captures microphone audio via `src/pcm-processor.js`, downsamples to 16kHz 16-bit little-endian PCM, and streams Base64 chunks over `realtimeInput.audio`.
-- **Synchronized 24kHz Lip-Sync & Barge-In:** Decodes Gemini Live `audio/pcm;rate=24000` responses into `Float32Array` buffers, drives `TalkingHead` Oculus Viseme lip-syncing in real time, and flushes playback + resets lips immediately when `serverContent.interrupted === true`.
-- **Minimal Floating Controls:** Hover over the avatar to reveal the bottom control pill (Gemini API Key modal stored in `localStorage`, Connect/Disconnect, Mic Mute/Unmute, and Screen Share indicator).
+Ganpat lives on your Windows desktop with click-through transparency, synchronized Oculus Viseme lip-syncing, live voice & screen awareness, Windows OCR screen reading, VS Code & Chrome automation, AI image generation/editing, webcam product vision, and persistent chat memory.
 
 ---
 
-## Adding Your Ready Player Me 3D Avatar
+## Key Features
 
-1. Create or export a `.glb` avatar from **Ready Player Me** (or any Mixamo-compatible GLB model with ARKit + Oculus Viseme blend shapes).
-2. Append the morph targets query string when downloading the `.glb` so both facial expressions and Oculus lip-sync visemes are included:
-
-   ```text
-   https://models.readyplayer.me/<YOUR_AVATAR_ID>.glb?morphTargets=ARKit,Oculus+Visemes
-   ```
-
-3. Save the downloaded file into the `public/` folder as:
-
-   ```text
-   public/avatar.glb
-   ```
-
-> **Note:** If `public/avatar.glb` is not present yet, the app automatically renders an interactive 3D placeholder companion with instructions so you can still test dragging, hover pass-through, and Gemini Live voice/screen streaming immediately.
+- **Transparent Always-On-Top 3D Avatar (`320x440`):** Frameless Electron overlay with click-through background, draggable 3D character + bottom handle, custom styling (white open jacket, black inner t-shirt, round black sunglasses, metallic neck chain, behind-avatar RGB halo & launch rocket), and a peaceful **Sleeping Ganpat** exit animation when closing.
+- **Gemini-Style Frosted Aurora Chat Bar & Chat Drawer:** Luminous blue frosted-glass command capsule (`+`, camera toggle, `Ask Ganpat...` input, mic mute, and `×` clear/hide) plus a collapsible **Chat Page View** and quick-actions menu.
+- **Real-Time Voice & Same-Language Replies:** `40ms` 16kHz PCM streaming (`src/pcm-processor.js`) with noise gating, speaker-echo suppression, client-side anti-repeat deduplication, and natural replies matching the language you ask in (English, Hindi, or Marathi).
+- **Global Windows Mic Shortcut:** Press **`Ctrl+Shift+M`** anywhere in Windows (even while working in other apps) to mute or unmute the microphone.
+- **Live Screen Awareness + Windows OCR Reader:** Streams background screen frames silently via Electron `desktopCapturer` and runs full-resolution `Windows.Media.Ocr` (`scripts/read-screen-ocr.ps1`) on demand via `read_screen_content` to read code, errors, and text on screen accurately.
+- **VS Code & Windows Task Automation:** Focuses VS Code to insert, delete lines, replace lines, modify code, comment, format, save, or run terminal commands (`vscode_edit_code` / `scripts/vscode-edit.ps1`), alongside Chrome search, Gmail navigation, WhatsApp chat opening, File Explorer listing, app launching/closing, media playback, clipboard helpers, timers, and AI image generation/editing.
+- **Expressive Gestures & App Icon Emojis:** Includes custom gestures (**Namaste** 🙏, **Wave** 👋, **Thumbs Up** 👍, **OK** 👌, **Shrug** 🤷, **Frustrated** 😤, **Sleepy** 😴, **Hungry / More Food** 🍔) and pops matching icon emojis behind the avatar when opening Chrome web apps or desktop apps.
 
 ---
 
-## Running the App
+## Quick Start
 
-1. Install dependencies (if not already installed):
+1. **Install dependencies:**
 
    ```bash
    npm install
    ```
 
-2. Start Vite + Electron in development mode:
+2. **Build the production UI bundle:**
+
+   ```bash
+   npm run build
+   ```
+
+3. **Run Ganpat:**
+
+   ```bash
+   npm start
+   ```
+
+   Or start Vite + Electron in hot-reload dev mode:
 
    ```bash
    npm run dev
    ```
 
-3. Hover over the 3D avatar to reveal the floating control pill:
-   - Click the **Gear** icon and paste your Gemini API key (saved in `localStorage`).
-   - Click **Connect** to start real-time microphone + screen streaming.
-   - Click and drag the avatar anywhere on your desktop to reposition it.
+4. **Configure your Gemini API key:**
+   - Open **`+` → `Settings & API Key`** (or the hover gear button) and paste your Google AI Studio Gemini API key (`AIza...`, saved locally in `localStorage` — never committed to git).
+   - Click **Connect Live** (auto-connects on launch once a key is saved).
 
-### Production Build Preview
+---
 
-```bash
-npm run preview
+## Optional: Custom 3D Avatar Model
+
+You can replace the bundled default avatar (`public/boy-default.glb`) with any Ready Player Me `.glb` file exported with ARKit + Oculus Viseme morph targets:
+
+```text
+https://models.readyplayer.me/<YOUR_AVATAR_ID>.glb?morphTargets=ARKit,Oculus+Visemes
 ```
+
+Save it at `public/avatar.glb`.
 
 ---
 
 ## Project Structure
 
-- `main.js` — Transparent, frameless, always-on-top Electron `BrowserWindow`, silent `desktopCapturer` display media handler, and mouse pass-through / drag IPC handlers.
-- `preload.js` — Safe `contextBridge` exposing `electronAPI`.
-- `index.html` & `src/style.css` — Transparent viewport, hover-only floating control pill, and API key popover modal.
-- `src/renderer.js` — `TalkingHead` setup (`cameraView: 'upper'`), fallback 3D placeholder, Three.js `Raycaster` pass-through + dragging, and 24kHz PCM viseme streaming.
-- `src/gemini-live.js` — Gemini Live WebSocket lifecycle, mic `AudioWorklet` streaming, 1.5s JPEG screen capture, and barge-in interruption handling.
-- `src/pcm-processor.js` — `AudioWorkletProcessor` downsampling mic input to 16kHz 16-bit LE PCM Base64 chunks.
+- `main.js` — Electron main process: frameless transparent window, global `Ctrl+Shift+M` shortcut, silent `desktopCapturer` handler, local HTTP backend (`/api/edit-image`, `/api/generate-image`), sleeping close hook, and Windows/VS Code task runner.
+- `preload.js` — `contextBridge` exposing `electronAPI` safely with `contextIsolation: true`.
+- `index.html` & `src/style.css` — Transparent viewport, frosted glowing aurora chat bar, collapsible chat drawer, settings modal, and behind-avatar FX.
+- `src/renderer.js` — `TalkingHead` scene, glasses/jacket/chain customization, custom gestures & sleeping exit, viseme audio playback, and tool UI feedback.
+- `src/gemini-live.js` — Gemini Live WebSocket lifecycle, tool declarations, VAD config, duplicate-sentence guard, screen/camera capture, and auto-reconnect.
+- `src/pcm-processor.js` — `AudioWorkletProcessor` downsampling mic audio to 16kHz LE PCM with noise gate and echo gating.
+- `scripts/` — Windows PowerShell helpers (`vscode-edit.ps1`, `read-screen-ocr.ps1`, `keyboard-type.ps1`, `chrome-search.ps1`, `capture-screen.ps1`, `modify-image.ps1`, `open-whatsapp-chat.ps1`, `native-loader.ps1`, `install-shortcuts.ps1`).

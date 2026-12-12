@@ -5,6 +5,7 @@
   "description": "Floating 3D AI desktop avatar with real-time screen awareness, voice input, and synchronized Gemini Live lip-syncing",
   "main": "main.js",
   "scripts": {
+    "start": "electron .",
     "dev": "concurrently -k -n vite,electron -c cyan,magenta \"vite --port 5173 --strictPort\" \"wait-on tcp:5173 && electron . --dev\"",
     "build": "vite build",
     "preview": "vite build && electron ."
