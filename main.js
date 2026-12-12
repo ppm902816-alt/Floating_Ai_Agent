@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, session, desktopCapturer, screen, shell, clipboard } = require('electron');
+const { app, BrowserWindow, ipcMain, session, desktopCapturer, screen, shell, clipboard, globalShortcut } = require('electron');
 const http = require('http');
 const https = require('https');
 const path = require('path');
@@ -1575,6 +1575,15 @@ if (!gotSingleInstanceLock) {
     registerIpcHandlers();
     createWindow();
 
+    const micShortcutRegistered = globalShortcut.register('CommandOrControl+Shift+M', () => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('toggle-mic-mute');
+      }
+    });
+    if (!micShortcutRegistered) {
+      console.warn('[shortcut] Could not register CommandOrControl+Shift+M global mic shortcut.');
+    }
+
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) {
         createWindow();
@@ -1582,6 +1591,10 @@ if (!gotSingleInstanceLock) {
     });
   });
 }
+
+app.on('will-quit', () => {
+  globalShortcut.unregisterAll();
+});
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') {

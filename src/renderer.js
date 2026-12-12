@@ -1321,14 +1321,14 @@ function updateUiState() {
 
   btnMic.classList.toggle('muted', isMuted);
   btnMic.setAttribute('aria-pressed', String(isMuted));
-  btnMic.title = isMuted ? 'Unmute Microphone' : 'Mute Microphone';
+  btnMic.title = isMuted ? 'Unmute Microphone (Ctrl+Shift+M)' : 'Mute Microphone (Ctrl+Shift+M)';
   iconMicOn.classList.toggle('hidden', isMuted);
   iconMicOff.classList.toggle('hidden', !isMuted);
 
   if (btnBarMic) {
     btnBarMic.classList.toggle('muted', isMuted);
     btnBarMic.setAttribute('aria-pressed', String(isMuted));
-    btnBarMic.title = isMuted ? 'Unmute Microphone' : 'Mute Microphone';
+    btnBarMic.title = isMuted ? 'Unmute Microphone (Ctrl+Shift+M)' : 'Mute Microphone (Ctrl+Shift+M)';
     barMicOn?.classList.toggle('hidden', isMuted);
     barMicOff?.classList.toggle('hidden', !isMuted);
   }
@@ -1355,13 +1355,16 @@ function setRgbEnabled(enabled) {
   updateUiState();
 }
 
-function toggleMuteState() {
+function toggleMuteState(fromShortcut = false) {
   isMuted = !isMuted;
   geminiClient.setMuted(isMuted);
   if (isMuted) {
     showReactionEmoji('🔇', 'Muted', 2000);
   } else {
     showReactionEmoji('🎙️', 'Mic On', 2000);
+  }
+  if (fromShortcut === true) {
+    showToast(isMuted ? 'Mic Muted (Ctrl+Shift+M)' : 'Mic Unmuted (Ctrl+Shift+M)', 2000, true);
   }
   updateUiState();
 }
@@ -2234,8 +2237,34 @@ function registerEventListeners() {
 
   btnConnect.addEventListener('click', handleConnectToggle);
 
-  btnMic.addEventListener('click', toggleMuteState);
-  btnBarMic?.addEventListener('click', toggleMuteState);
+  btnMic.addEventListener('click', () => toggleMuteState(false));
+  btnBarMic?.addEventListener('click', () => toggleMuteState(false));
+
+  let lastShortcutMuteMs = 0;
+  const triggerShortcutMute = () => {
+    const now = Date.now();
+    if (now - lastShortcutMuteMs < 180) return;
+    lastShortcutMuteMs = now;
+    toggleMuteState(true);
+  };
+
+  const unsubscribeMicShortcut = window.electronAPI?.onToggleMicShortcut?.(() => {
+    triggerShortcutMute();
+  });
+
+  const handleShortcutKeydown = (event) => {
+    const key = (event.key || '').toLowerCase();
+    const hasModifier = event.ctrlKey || event.metaKey;
+    if (!hasModifier || key !== 'm') return;
+
+    const activeTag = document.activeElement?.tagName;
+    const isTyping = activeTag === 'INPUT' || activeTag === 'TEXTAREA';
+    if (event.shiftKey || !isTyping) {
+      event.preventDefault();
+      triggerShortcutMute();
+    }
+  };
+  window.addEventListener('keydown', handleShortcutKeydown);
 
   btnHideModel?.addEventListener('click', () => setModelHidden(!isModelHidden));
   btnBarHide?.addEventListener('click', () => setModelHidden(!isModelHidden));
@@ -2369,6 +2398,8 @@ function registerEventListeners() {
   });
 
   window.addEventListener('beforeunload', () => {
+    unsubscribeMicShortcut?.();
+    window.removeEventListener('keydown', handleShortcutKeydown);
     flushPendingMemoryTurns();
     stopSpeakingGestures();
     if (hoverRafId !== null) {

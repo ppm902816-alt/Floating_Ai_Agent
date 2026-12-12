@@ -11,5 +11,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
   runWindowsTask: (name, args) => ipcRenderer.invoke('run-windows-task', { name, args }),
   getBackendUrl: () => ipcRenderer.invoke('get-backend-url'),
-  shutdownApp: () => ipcRenderer.send('shutdown-app')
+  shutdownApp: () => ipcRenderer.send('shutdown-app'),
+  onToggleMicShortcut: (callback) => {
+    const handler = () => callback();
+    ipcRenderer.on('toggle-mic-mute', handler);
+    return () => ipcRenderer.removeListener('toggle-mic-mute', handler);
+  }
 });
