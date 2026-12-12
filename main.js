@@ -14,16 +14,16 @@ function createWindow() {
   const primaryDisplay = screen.getPrimaryDisplay();
   const { width: screenWidth, height: screenHeight } = primaryDisplay.workAreaSize;
 
-  const defaultWidth = 270;
-  const defaultHeight = 350;
+  const defaultWidth = 320;
+  const defaultHeight = 440;
 
   mainWindow = new BrowserWindow({
     width: defaultWidth,
     height: defaultHeight,
     x: Math.max(0, screenWidth - defaultWidth - 24),
     y: Math.max(0, screenHeight - defaultHeight - 24),
-    minWidth: 220,
-    minHeight: 280,
+    minWidth: 250,
+    minHeight: 330,
     frame: false,
     transparent: true,
     alwaysOnTop: true,

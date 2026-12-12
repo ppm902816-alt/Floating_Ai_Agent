@@ -29,7 +29,7 @@ body {
 /* Iron Man J.A.R.V.I.S. HUD Badge (docked cleanly below the 3D model) */
 .hud-badge {
   position: absolute;
-  bottom: 62px;
+  bottom: 59px;
   left: 50%;
   transform: translateX(-50%);
   display: inline-flex;
@@ -246,22 +246,22 @@ body {
 @keyframes depth-emerge {
   0% {
     opacity: 0;
-    transform: perspective(700px) translateZ(-220px) scale(0.55);
+    transform: scale(0.84);
   }
   100% {
     opacity: 1;
-    transform: perspective(700px) translateZ(0px) scale(1);
+    transform: scale(1);
   }
 }
 
 @keyframes depth-recede {
   0% {
     opacity: 1;
-    transform: perspective(700px) translateZ(0px) scale(1);
+    transform: scale(1);
   }
   100% {
     opacity: 0;
-    transform: perspective(700px) translateZ(-260px) scale(0.42);
+    transform: scale(0.72);
   }
 }
 
@@ -527,9 +527,9 @@ body {
 
 .avatar-container {
   position: absolute;
-  inset: 0 0 72px 0;
+  inset: 0 0 58px 0;
   width: 100%;
-  height: calc(100% - 72px);
+  height: calc(100% - 58px);
   background: transparent;
   cursor: default;
   z-index: 10;

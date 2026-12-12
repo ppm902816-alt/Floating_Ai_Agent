@@ -94,7 +94,8 @@ let glossyTargetGlow = 0.48;
 let glossyCurrentGlow = 0.48;
 let glossySweepProgress = 1.2;
 let hasGreetedThisLaunch = false;
-let isModelHidden = localStorage.getItem(HIDE_MODEL_STORAGE_KEY) === 'true';
+let isModelHidden = false;
+localStorage.removeItem(HIDE_MODEL_STORAGE_KEY);
 let isRgbEnabled = localStorage.getItem(RGB_GLOW_STORAGE_KEY) !== 'false';
 let countdownInterval = null;
 let countdownRemainingSec = 0;
@@ -136,8 +137,8 @@ let pendingSpeechEmoji = null;
 let speakingGestureTimer = null;
 let speakingGestureIndex = 0;
 
-// Ultra-low-latency playback jitter buffer (16ms for immediate voice start)
-const INITIAL_JITTER_BUFFER_MS = 16;
+// Low-latency playback jitter buffer (36ms prevents chunk underruns & early onEnd)
+const INITIAL_JITTER_BUFFER_MS = 36;
 let prebufferChunks = [];
 let prebufferMs = 0;
 let prebufferSampleRate = 24000;
@@ -1047,14 +1048,12 @@ function attachOwnerGlassesToHead() {
     roughness: 0.20,
     metalness: 0.48
   });
-  const lensMat = new THREE.MeshPhysicalMaterial({
+  const lensMat = new THREE.MeshStandardMaterial({
     color: 0x05070c,
-    roughness: 0.08,
-    metalness: 0.22,
-    clearcoat: 1.0,
-    clearcoatRoughness: 0.08,
+    roughness: 0.14,
+    metalness: 0.35,
     transparent: true,
-    opacity: 0.90,
+    opacity: 0.86,
     side: THREE.DoubleSide
   });
 
@@ -1138,14 +1137,14 @@ function applyOpenJacketToOutfitMaterial(mat) {
         bool onSeam = isFront && ((abs(absX - openHalfW) < 0.005) || (abs(absX - (openHalfW + lapelW)) < 0.004));
 
         if (inBlackInner) {
-          float neckShadow = smoothstep(1.46, 1.51, vJacketRestPos.y) * 0.015;
-          diffuseColor.rgb = vec3(0.036, 0.038, 0.045) - vec3(neckShadow);
+          float neckShadow = smoothstep(1.46, 1.51, vJacketRestPos.y) * 0.012;
+          diffuseColor.rgb = vec3(0.032, 0.035, 0.042) - vec3(neckShadow);
         } else if (onSeam) {
-          diffuseColor.rgb = vec3(0.68, 0.72, 0.78);
+          diffuseColor.rgb = vec3(0.42, 0.46, 0.52);
         } else if (onLapel) {
-          diffuseColor.rgb = vec3(0.98, 0.985, 0.995);
+          diffuseColor.rgb = vec3(0.92, 0.94, 0.97);
         } else {
-          diffuseColor.rgb = vec3(0.91, 0.93, 0.96);
+          diffuseColor.rgb = vec3(0.84, 0.87, 0.91);
         }`
       );
   };
@@ -1170,43 +1169,42 @@ function attachNecklaceToNeck() {
   const chainMat = new THREE.MeshStandardMaterial({
     color: 0xf1f5f9,
     roughness: 0.16,
-    metalness: 0.96
+    metalness: 0.94
   });
   const accentMat = new THREE.MeshStandardMaterial({
     color: 0xfbbf24,
     roughness: 0.18,
-    metalness: 0.94
+    metalness: 0.92
   });
 
-  // Interlocked metallic Cuban-style chain hugging neck & dipping cleanly onto upper chest
-  const linkCount = 28;
-  const linkGeo = new THREE.TorusGeometry(0.0052, 0.0018, 8, 16);
+  // Single continuous low-draw-call metallic neck chain hugging neck & dipping over black inner tee
+  const curvePoints = [];
+  const sampleCount = 24;
   const rx = 0.068;
   const rz = 0.066;
-
-  for (let i = 0; i < linkCount; i += 1) {
-    const theta = (i / linkCount) * Math.PI * 2;
+  for (let i = 0; i < sampleCount; i += 1) {
+    const theta = (i / sampleCount) * Math.PI * 2;
     const frontFactor = Math.max(0, Math.sin(theta));
     const lx = neckLocal.x + Math.cos(theta) * rx;
     const lz = neckLocal.z + 0.022 + Math.sin(theta) * rz + frontFactor * 0.012;
     const ly = neckLocal.y - 0.024 - frontFactor * 0.036;
-
-    const link = new THREE.Mesh(linkGeo, i % 2 === 0 ? chainMat : accentMat);
-    link.position.set(lx, ly, lz);
-    link.rotation.y = -theta + Math.PI * 0.5;
-    link.rotation.x = i % 2 === 0 ? 0.38 : -0.38;
-    chainGroup.add(link);
+    curvePoints.push(new THREE.Vector3(lx, ly, lz));
   }
+  const chainCurve = new THREE.CatmullRomCurve3(curvePoints, true);
+  const chainMesh = new THREE.Mesh(
+    new THREE.TubeGeometry(chainCurve, 44, 0.0038, 8, true),
+    chainMat
+  );
 
-  // Front chain pendant clasp sitting cleanly outside the white t-shirt collar
+  // Front chain pendant clasp sitting cleanly outside the black t-shirt collar
   const pendant = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.0085, 0.0085, 0.0032, 20),
+    new THREE.CylinderGeometry(0.0085, 0.0085, 0.0032, 16),
     accentMat
   );
   pendant.rotation.x = Math.PI * 0.5 - 0.25;
   pendant.position.set(neckLocal.x, neckLocal.y - 0.068, neckLocal.z + 0.104);
 
-  chainGroup.add(pendant);
+  chainGroup.add(chainMesh, pendant);
   spine2.add(chainGroup);
 }
 
@@ -1279,8 +1277,8 @@ async function initAvatar() {
   head = new TalkingHead(avatarContainer, {
     lipsyncModules: ['en'],
     cameraView: 'upper',
-    cameraDistance: 0.42,
-    cameraY: -0.01,
+    cameraDistance: 0.56,
+    cameraY: 0.02,
     cameraRotateEnable: false,
     cameraPanEnable: false,
     cameraZoomEnable: false,
@@ -1290,9 +1288,9 @@ async function initAvatar() {
     avatarIdleEyeContact: 0.45,
     avatarSpeakingEyeContact: 0.75,
     lightAmbientColor: 0xffffff,
-    lightAmbientIntensity: 2.35,
+    lightAmbientIntensity: 1.9,
     lightDirectColor: 0xfef3c7,
-    lightDirectIntensity: 26,
+    lightDirectIntensity: 14,
     lightSpotColor: 0x22d3ee,
     lightSpotIntensity: 0,
     update: (dt) => {

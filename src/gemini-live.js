@@ -600,7 +600,39 @@ export class GeminiLiveClient {
     this.cameraTimer = null;
     this.isEncodingCameraFrame = false;
     this.ownerFaceSent = false;
-    this.lastSpeechFrameAt = 0;
+    this.isModelSpeaking = false;
+    this.currentTurnTranscript = '';
+    this.lastCompletedTurnText = '';
+    this.lastCompletedTurnAt = 0;
+    this.suppressTurnAudio = false;
+  }
+
+  hasDuplicateTurnSentence(fullText) {
+    const cleaned = String(fullText || '').replace(/\s+/g, ' ').trim();
+    if (cleaned.length < 48) return false;
+
+    const clauses = cleaned
+      .split(/[.!?\u0964\n]+/)
+      .map((c) => c.trim().toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, '').replace(/\s+/g, ' '))
+      .filter((c) => c.length >= 24);
+
+    if (clauses.length >= 2) {
+      const seen = new Set();
+      for (const c of clauses) {
+        if (seen.has(c)) return true;
+        seen.add(c);
+      }
+    }
+
+    if (this.lastCompletedTurnText && Date.now() - this.lastCompletedTurnAt < 4000) {
+      const normCurr = cleaned.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, '').trim();
+      const normPrev = this.lastCompletedTurnText.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, '').trim();
+      if (normCurr.length >= 24 && normPrev.startsWith(normCurr.slice(0, Math.min(normCurr.length, 40)))) {
+        return true;
+      }
+    }
+
+    return false;
   }
 
   emitStatus(status, detail = '') {
@@ -626,14 +658,16 @@ export class GeminiLiveClient {
     }
 
     if (speaking) {
+      this.isModelSpeaking = true;
       this.workletNode?.port.postMessage({ type: 'set-avatar-speaking', speaking: true });
       return;
     }
 
     this.avatarSpeakingTailTimer = window.setTimeout(() => {
       this.avatarSpeakingTailTimer = null;
+      this.isModelSpeaking = false;
       this.workletNode?.port.postMessage({ type: 'set-avatar-speaking', speaking: false });
-    }, 1050);
+    }, 1550);
   }
 
   getApiKey() {
@@ -772,10 +806,10 @@ export class GeminiLiveClient {
       setup.outputAudioTranscription = {};
       setup.realtimeInputConfig = {
         automaticActivityDetection: {
-          startOfSpeechSensitivity: 'START_SENSITIVITY_HIGH',
+          startOfSpeechSensitivity: 'START_SENSITIVITY_LOW',
           endOfSpeechSensitivity: 'END_SENSITIVITY_LOW',
-          prefixPaddingMs: 250,
-          silenceDurationMs: 500
+          prefixPaddingMs: 220,
+          silenceDurationMs: 420
         }
       };
       setup.contextWindowCompression = {
@@ -951,6 +985,8 @@ export class GeminiLiveClient {
     if (!serverContent) return;
 
     if (serverContent.interrupted === true) {
+      this.currentTurnTranscript = '';
+      this.suppressTurnAudio = false;
       this.callbacks.onInterrupt?.();
       return;
     }
@@ -960,7 +996,14 @@ export class GeminiLiveClient {
     }
 
     if (serverContent.outputTranscription?.text) {
-      this.callbacks.onTranscript?.(serverContent.outputTranscription.text);
+      this.currentTurnTranscript += ` ${serverContent.outputTranscription.text}`;
+      if (!this.suppressTurnAudio && this.hasDuplicateTurnSentence(this.currentTurnTranscript)) {
+        this.suppressTurnAudio = true;
+        console.info('[GeminiLive] Suppressed duplicate repeated sentence in turn.');
+      }
+      if (!this.suppressTurnAudio) {
+        this.callbacks.onTranscript?.(serverContent.outputTranscription.text);
+      }
     }
 
     const parts = serverContent.modelTurn?.parts;
@@ -972,6 +1015,7 @@ export class GeminiLiveClient {
         }
         const inlineData = part.inlineData;
         if (
+          !this.suppressTurnAudio &&
           inlineData &&
           typeof inlineData.mimeType === 'string' &&
           inlineData.mimeType.startsWith('audio/pcm') &&
@@ -989,6 +1033,13 @@ export class GeminiLiveClient {
     }
 
     if (serverContent.turnComplete === true) {
+      const finalTxt = this.currentTurnTranscript.trim();
+      if (finalTxt) {
+        this.lastCompletedTurnText = finalTxt;
+        this.lastCompletedTurnAt = Date.now();
+      }
+      this.currentTurnTranscript = '';
+      this.suppressTurnAudio = false;
       this.callbacks.onTurnComplete?.();
     }
   }
@@ -1091,11 +1142,6 @@ export class GeminiLiveClient {
 
     this.workletNode.port.onmessage = (event) => {
       if (event.data?.type === 'listening') {
-        const now = Date.now();
-        if (now - this.lastSpeechFrameAt > 1500) {
-          this.lastSpeechFrameAt = now;
-          this.captureAndSendScreenFrame();
-        }
         this.callbacks.onUserListening?.(event.data.rms);
         return;
       }
@@ -1124,9 +1170,9 @@ export class GeminiLiveClient {
   async startScreenCapture() {
     this.screenStream = await navigator.mediaDevices.getDisplayMedia({
       video: {
-        frameRate: { ideal: 1, max: 2 },
-        width: { ideal: 1920, max: 1920 },
-        height: { ideal: 1080, max: 1080 }
+        frameRate: { ideal: 1, max: 1 },
+        width: { max: 1280 },
+        height: { max: 720 }
       },
       audio: false
     });
@@ -1157,15 +1203,16 @@ export class GeminiLiveClient {
 
     this.callbacks.onScreenShareChange?.(true);
 
-    // Sharp 1280px JPEG frames every 2s so screen text stays readable
+    // Balanced 768px JPEG frames every 3.5s (low CPU/WS lag; OCR tool reads full 1080p text)
     this.screenTimer = window.setInterval(() => {
       this.captureAndSendScreenFrame();
-    }, 2000);
+    }, 3500);
   }
 
   captureAndSendScreenFrame() {
     if (
       this.cameraEnabled ||
+      this.isModelSpeaking ||
       this.isEncodingFrame ||
       !this.setupComplete ||
       !this.ws ||
@@ -1182,7 +1229,7 @@ export class GeminiLiveClient {
       return;
     }
 
-    const maxWidth = 1280;
+    const maxWidth = 768;
     const srcW = video.videoWidth;
     const srcH = video.videoHeight;
 
@@ -1225,7 +1272,7 @@ export class GeminiLiveClient {
         reader.readAsDataURL(blob);
       },
       'image/jpeg',
-      0.8
+      0.65
     );
   }
 
