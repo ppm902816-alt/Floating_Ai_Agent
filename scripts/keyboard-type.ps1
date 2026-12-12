@@ -12,67 +12,9 @@ param(
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms
 
-Add-Type @"
-using System;
-using System.Text;
-using System.Runtime.InteropServices;
+. (Join-Path $PSScriptRoot 'native-loader.ps1')
 
-public static class FocusHelper {
-  public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
-
-  [DllImport("user32.dll")]
-  public static extern IntPtr GetForegroundWindow();
-
-  [DllImport("user32.dll")]
-  public static extern bool SetForegroundWindow(IntPtr hWnd);
-
-  [DllImport("user32.dll")]
-  public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
-
-  [DllImport("user32.dll")]
-  public static extern bool IsWindowVisible(IntPtr hWnd);
-
-  [DllImport("user32.dll")]
-  public static extern bool IsIconic(IntPtr hWnd);
-
-  [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-  public static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
-
-  [DllImport("user32.dll")]
-  public static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
-
-  public static void EnsureUserWindowFocused(int excludePid) {
-    if (excludePid <= 0) return;
-    IntPtr fg = GetForegroundWindow();
-    if (fg != IntPtr.Zero) {
-      uint fgPid = 0;
-      GetWindowThreadProcessId(fg, out fgPid);
-      if (fgPid != (uint)excludePid) {
-        return;
-      }
-    }
-
-    EnumWindows(delegate(IntPtr hWnd, IntPtr lParam) {
-      if (!IsWindowVisible(hWnd) || IsIconic(hWnd)) return true;
-      uint pid = 0;
-      GetWindowThreadProcessId(hWnd, out pid);
-      if (pid == (uint)excludePid) return true;
-
-      StringBuilder sb = new StringBuilder(256);
-      GetWindowText(hWnd, sb, sb.Capacity);
-      string title = sb.ToString().Trim();
-      if (string.IsNullOrEmpty(title) || title == "G.A.N.P.A.T." || title == "J.A.R.V.I.S." || title == "Program Manager") {
-        return true;
-      }
-
-      SetForegroundWindow(hWnd);
-      return false;
-    }, IntPtr.Zero);
-  }
-}
-"@
-
-[FocusHelper]::EnsureUserWindowFocused($ExcludePid)
+[GanpatWinApi]::EnsureUserWindowFocused($ExcludePid)
 Start-Sleep -Milliseconds 120
 
 $act = ($Action + '').Trim().ToLowerInvariant()

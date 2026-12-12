@@ -4,8 +4,8 @@ class PcmProcessor extends AudioWorkletProcessor {
   constructor() {
     super();
     this.targetSampleRate = 16000;
-    // 640 samples @ 16kHz = 40ms chunks (1280 bytes) for snappier Gemini Live VAD
-    this.chunkSamples = 640;
+    // 320 samples @ 16kHz = 20ms chunks (640 bytes) for ultra-low-latency Gemini Live VAD
+    this.chunkSamples = 320;
     this.pcmBytes = new Uint8Array(this.chunkSamples * 2);
     this.pcmView = new DataView(this.pcmBytes.buffer);
     this.b64Buffer = new Array(Math.ceil((this.chunkSamples * 2) / 3) * 4);

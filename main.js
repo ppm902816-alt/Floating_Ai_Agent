@@ -1033,6 +1033,7 @@ function postJsonHttps(urlString, bodyObj, timeoutMs = 45000) {
 }
 
 const cachedImageModelsByKey = new Map();
+const geminiImageQuotaBlockedKeys = new Set();
 let cachedWorkingImageModel = '';
 
 function getBinaryHttps(urlString, timeoutMs = 15000, redirectsLeft = 3) {
@@ -1070,8 +1071,8 @@ function getBinaryHttps(urlString, timeoutMs = 15000, redirectsLeft = 3) {
 
 async function fetchPollinationsImage(prompt) {
   const seed = Math.floor(Math.random() * 1000000);
-  const url = `https://image.pollinations.ai/prompt/${encodeURIComponent(prompt)}?width=768&height=768&nologo=true&seed=${seed}`;
-  const { buffer, mimeType } = await getBinaryHttps(url, 16000);
+  const url = `https://image.pollinations.ai/prompt/${encodeURIComponent(prompt)}?width=512&height=512&nologo=true&seed=${seed}`;
+  const { buffer, mimeType } = await getBinaryHttps(url, 12000);
   return {
     data: buffer.toString('base64'),
     mimeType,
@@ -1167,11 +1168,14 @@ async function callGeminiImageModel({ prompt, inputBase64 = '', mimeType = 'imag
   if (!apiKey || !prompt) {
     return { image: null, error: 'Missing Gemini API key or prompt.' };
   }
+  if (geminiImageQuotaBlockedKeys.has(apiKey)) {
+    return { image: null, error: 'Gemini image quota unavailable for this key; using fast fallback.' };
+  }
 
-  const { genContentModels, predictModels } = await discoverImageModels(apiKey);
+  // Try the primary model directly without blocking on a ListModels REST roundtrip
   const tryGenModels = cachedWorkingImageModel
-    ? [cachedWorkingImageModel, ...genContentModels.filter((m) => m !== cachedWorkingImageModel)]
-    : genContentModels;
+    ? [cachedWorkingImageModel]
+    : ['gemini-2.5-flash-image'];
 
   let lastError = 'No image generation model succeeded on this API key.';
 
@@ -1203,7 +1207,7 @@ async function callGeminiImageModel({ prompt, inputBase64 = '', mimeType = 'imag
             responseModalities: ['IMAGE', 'TEXT']
           }
         },
-        12000
+        6500
       );
 
       const extracted = extractInlineImageFromResponse(result);
@@ -1220,40 +1224,8 @@ async function callGeminiImageModel({ prompt, inputBase64 = '', mimeType = 'imag
     } catch (err) {
       lastError = `${model}: ${err.message}`;
       console.warn(`[Backend] ${lastError}`);
-      // Bail fast on quota/billing limit instead of waiting across multiple models
-      if (/429|quota|billing|limit:\s*0/i.test(err.message || '')) {
-        break;
-      }
-    }
-  }
-
-  // Try Imagen :predict only if not already quota-blocked
-  if (!inputBase64 && !/429|quota|billing|limit:\s*0/i.test(lastError)) {
-    for (const model of predictModels) {
-      try {
-        const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:predict?key=${encodeURIComponent(apiKey)}`;
-        const result = await postJsonHttps(
-          url,
-          {
-            instances: [{ prompt }],
-            parameters: { sampleCount: 1 }
-          },
-          12000
-        );
-        const pred = result?.predictions?.[0];
-        if (pred?.bytesBase64Encoded) {
-          return {
-            image: {
-              data: pred.bytesBase64Encoded,
-              mimeType: pred.mimeType || 'image/png',
-              modelUsed: model
-            },
-            error: null
-          };
-        }
-      } catch (err) {
-        lastError = `${model}: ${err.message}`;
-        console.warn(`[Backend] ${lastError}`);
+      if (/429|403|404|quota|billing|limit:\s*0|not found|not supported/i.test(err.message || '')) {
+        geminiImageQuotaBlockedKeys.add(apiKey);
       }
     }
   }
@@ -1495,6 +1467,8 @@ if (!gotSingleInstanceLock) {
 
   app.whenReady().then(async () => {
     await startLocalBackendServer();
+    // Pre-compile the shared native Win32 assembly once in background so PS1 tools run in ~15ms
+    runPowerShellScript('native-loader.ps1', [], false).catch(() => {});
     configureMediaPermissions();
     registerIpcHandlers();
     createWindow();

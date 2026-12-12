@@ -8,28 +8,7 @@ $ErrorActionPreference = 'Stop'
 
 Add-Type -AssemblyName System.Windows.Forms
 
-Add-Type @"
-using System;
-using System.Runtime.InteropServices;
-
-public static class ChromeWin32 {
-  [DllImport("user32.dll")]
-  public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
-
-  [DllImport("user32.dll")]
-  public static extern bool SetForegroundWindow(IntPtr hWnd);
-
-  [DllImport("user32.dll")]
-  public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
-
-  public static void ForceForeground(IntPtr hWnd) {
-    keybd_event(0x12, 0, 0, UIntPtr.Zero);
-    keybd_event(0x12, 0, 2, UIntPtr.Zero);
-    ShowWindow(hWnd, 9);
-    SetForegroundWindow(hWnd);
-  }
-}
-"@
+. (Join-Path $PSScriptRoot 'native-loader.ps1')
 
 function Get-ChromeWindowHandle {
   $procs = Get-Process -Name 'chrome' -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 }
@@ -61,7 +40,7 @@ if ($hwnd -eq [IntPtr]::Zero) {
   throw 'Google Chrome window did not appear.'
 }
 
-[ChromeWin32]::ForceForeground($hwnd)
+[GanpatWinApi]::ForceForeground($hwnd)
 Start-Sleep -Milliseconds $(if ($launchedFresh) { 650 } else { 300 })
 
 if (-not $launchedFresh) {

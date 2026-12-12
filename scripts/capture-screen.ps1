@@ -8,25 +8,14 @@ $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
 Add-Type -AssemblyName System.Windows.Forms
 
-Add-Type @"
-using System;
-using System.Runtime.InteropServices;
+. (Join-Path $PSScriptRoot 'native-loader.ps1')
 
-public static class ScreenDpiHelper {
-  [DllImport("user32.dll")]
-  public static extern bool SetProcessDPIAware();
+[void][GanpatWinApi]::SetProcessDPIAware()
 
-  [DllImport("user32.dll")]
-  public static extern int GetSystemMetrics(int nIndex);
-}
-"@
-
-[void][ScreenDpiHelper]::SetProcessDPIAware()
-
-$left = [ScreenDpiHelper]::GetSystemMetrics(76)   # SM_XVIRTUALSCREEN
-$top = [ScreenDpiHelper]::GetSystemMetrics(77)    # SM_YVIRTUALSCREEN
-$width = [ScreenDpiHelper]::GetSystemMetrics(78)  # SM_CXVIRTUALSCREEN
-$height = [ScreenDpiHelper]::GetSystemMetrics(79) # SM_CYVIRTUALSCREEN
+$left = [GanpatWinApi]::GetSystemMetrics(76)   # SM_XVIRTUALSCREEN
+$top = [GanpatWinApi]::GetSystemMetrics(77)    # SM_YVIRTUALSCREEN
+$width = [GanpatWinApi]::GetSystemMetrics(78)  # SM_CXVIRTUALSCREEN
+$height = [GanpatWinApi]::GetSystemMetrics(79) # SM_CYVIRTUALSCREEN
 
 if ($width -le 0 -or $height -le 0) {
   $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds

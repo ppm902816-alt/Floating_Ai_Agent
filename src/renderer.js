@@ -117,8 +117,8 @@ let turnHadExplicitEmoji = false;
 let speakingGestureTimer = null;
 let speakingGestureIndex = 0;
 
-// Playback jitter buffer (40ms balance: instant response + smooth AudioWorklet playback)
-const INITIAL_JITTER_BUFFER_MS = 40;
+// Ultra-low-latency playback jitter buffer (16ms for immediate voice start)
+const INITIAL_JITTER_BUFFER_MS = 16;
 let prebufferChunks = [];
 let prebufferMs = 0;
 let prebufferSampleRate = 24000;
@@ -1053,7 +1053,7 @@ async function initAvatar() {
     cameraPanEnable: false,
     cameraZoomEnable: false,
     modelPixelRatio: 1,
-    modelFPS: 18,
+    modelFPS: 24,
     avatarMood: 'happy',
     avatarIdleEyeContact: 0.45,
     avatarSpeakingEyeContact: 0.75,
@@ -1514,7 +1514,7 @@ const geminiClient = new GeminiLiveClient({
               '[STARTUP GREETING]: Greet Pranav immediately on opening by saying ONLY this exact sentence once warmly: "Hello Pranav, I am Ganpat, how I can help you?"'
             );
           }
-        }, 260);
+        }, 80);
       }
     } else {
       isConnecting = false;
@@ -1592,9 +1592,9 @@ const geminiClient = new GeminiLiveClient({
     thinkingPauseTimer = window.setTimeout(() => {
       thinkingPauseTimer = null;
       if (!isSpeaking && !isMuted && isConnected) {
-        showThinkingEmoji(3600);
+        showThinkingEmoji(3200);
       }
-    }, 1050);
+    }, 450);
   },
   onTranscript: (chunkText) => {
     turnTranscriptBuffer += ` ${chunkText}`;

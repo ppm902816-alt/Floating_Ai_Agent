@@ -18,92 +18,7 @@ $ErrorActionPreference = "Stop"
 Add-Type -AssemblyName System.Drawing
 Add-Type -AssemblyName System.Windows.Forms
 
-Add-Type @"
-using System;
-using System.Text;
-using System.Collections.Generic;
-using System.Runtime.InteropServices;
-
-public static class WinPhotoApi {
-  [StructLayout(LayoutKind.Sequential)]
-  public struct RECT {
-    public int Left;
-    public int Top;
-    public int Right;
-    public int Bottom;
-  }
-
-  public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
-
-  [DllImport("user32.dll")]
-  public static extern IntPtr GetForegroundWindow();
-
-  [DllImport("user32.dll")]
-  public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
-
-  [DllImport("user32.dll")]
-  public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
-
-  [DllImport("user32.dll")]
-  public static extern bool IsWindowVisible(IntPtr hWnd);
-
-  [DllImport("user32.dll")]
-  public static extern bool IsIconic(IntPtr hWnd);
-
-  [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-  public static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
-
-  [DllImport("user32.dll")]
-  public static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
-
-  public static RECT FindOpenWindowRect(int excludePid, int screenW, int screenH, int fallbackX, int fallbackY) {
-    RECT best = new RECT { Left = fallbackX, Top = fallbackY, Right = fallbackX + screenW, Bottom = fallbackY + screenH };
-    IntPtr fg = GetForegroundWindow();
-    if (fg != IntPtr.Zero) {
-      uint fgPid = 0;
-      GetWindowThreadProcessId(fg, out fgPid);
-      if (fgPid != (uint)excludePid) {
-        RECT r;
-        if (GetWindowRect(fg, out r)) {
-          int w = r.Right - r.Left;
-          int h = r.Bottom - r.Top;
-          if (w > 280 && h > 220) {
-            return r;
-          }
-        }
-      }
-    }
-
-    bool found = false;
-    EnumWindows(delegate(IntPtr hWnd, IntPtr lParam) {
-      if (!IsWindowVisible(hWnd) || IsIconic(hWnd)) return true;
-      uint pid = 0;
-      GetWindowThreadProcessId(hWnd, out pid);
-      if (excludePid > 0 && pid == (uint)excludePid) return true;
-
-      StringBuilder sb = new StringBuilder(256);
-      GetWindowText(hWnd, sb, sb.Capacity);
-      string title = sb.ToString().Trim();
-      if (string.IsNullOrEmpty(title) || title == "J.A.R.V.I.S." || title == "Program Manager") return true;
-
-      RECT r;
-      if (GetWindowRect(hWnd, out r)) {
-        int w = r.Right - r.Left;
-        int h = r.Bottom - r.Top;
-        if (w > 280 && h > 220 && r.Right > fallbackX && r.Bottom > fallbackY) {
-          best = r;
-          found = true;
-          return false;
-        }
-      }
-      return true;
-    }, IntPtr.Zero);
-
-    if (found) return best;
-    return best;
-  }
-}
-"@
+. (Join-Path $PSScriptRoot 'native-loader.ps1')
 
 function Get-CandidateFolders {
   $folders = New-Object System.Collections.Generic.List[string]
@@ -199,7 +114,7 @@ if (-not $FromScreen) {
 if (-not $sourcePath -or $FromScreen) {
   $usedScreenCapture = $true
   $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-  $rect = [WinPhotoApi]::FindOpenWindowRect($ExcludePid, $bounds.Width, $bounds.Height, $bounds.X, $bounds.Y)
+  $rect = [GanpatWinApi]::FindOpenWindowRect($ExcludePid, $bounds.Width, $bounds.Height, $bounds.X, $bounds.Y)
 
   $left = [Math]::Max($bounds.X, $rect.Left)
   $top = [Math]::Max($bounds.Y, $rect.Top)

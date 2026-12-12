@@ -409,41 +409,44 @@ const WINDOWS_TOOL_DECLARATIONS = [
 /**
  * Query v1beta ListModels for the active bidiGenerateContent model enabled on this API key.
  */
+const LIVE_MODEL_CACHE_KEY = 'ganpat_live_model_v1';
+
 async function resolveLiveModel(apiKey) {
+  const cached = (localStorage.getItem(LIVE_MODEL_CACHE_KEY) || '').trim();
+  const refreshInBackground = async () => {
+    try {
+      const res = await fetch(`${GEMINI_MODELS_REST_ENDPOINT}?key=${encodeURIComponent(apiKey)}`);
+      const data = await res.json();
+      if (!res.ok) return null;
+      const models = Array.isArray(data?.models) ? data.models : [];
+      const bidiModels = models.filter(
+        (m) =>
+          Array.isArray(m.supportedGenerationMethods) &&
+          m.supportedGenerationMethods.includes('bidiGenerateContent')
+      );
+      if (bidiModels.length === 0) return DEFAULT_LIVE_MODEL;
+      const preferred =
+        bidiModels.find((m) => m.name === DEFAULT_LIVE_MODEL) ||
+        bidiModels.find((m) => m.name.includes('gemini-2.5-flash-native-audio')) ||
+        bidiModels.find((m) => m.name.includes('native-audio')) ||
+        bidiModels.find((m) => m.name.includes('live')) ||
+        bidiModels[0];
+      localStorage.setItem(LIVE_MODEL_CACHE_KEY, preferred.name);
+      return preferred.name;
+    } catch {
+      return null;
+    }
+  };
+
+  if (cached) {
+    refreshInBackground();
+    return cached;
+  }
+
   try {
-    const res = await fetch(
-      `${GEMINI_MODELS_REST_ENDPOINT}?key=${encodeURIComponent(apiKey)}`
-    );
-    const data = await res.json();
-
-    if (!res.ok) {
-      const apiErr = data?.error?.message || `HTTP ${res.status}`;
-      throw new Error(`API key check failed: ${apiErr}`);
-    }
-
-    const models = Array.isArray(data?.models) ? data.models : [];
-    const bidiModels = models.filter(
-      (m) =>
-        Array.isArray(m.supportedGenerationMethods) &&
-        m.supportedGenerationMethods.includes('bidiGenerateContent')
-    );
-
-    if (bidiModels.length === 0) {
-      return DEFAULT_LIVE_MODEL;
-    }
-
-    const preferred =
-      bidiModels.find((m) => m.name === DEFAULT_LIVE_MODEL) ||
-      bidiModels.find((m) => m.name.includes('gemini-2.5-flash-native-audio')) ||
-      bidiModels.find((m) => m.name.includes('native-audio')) ||
-      bidiModels.find((m) => m.name.includes('live')) ||
-      bidiModels[0];
-
-    return preferred.name;
-  } catch (err) {
-    if (err.message && err.message.startsWith('API key check failed:')) {
-      throw err;
-    }
+    const resolved = await refreshInBackground();
+    return resolved || DEFAULT_LIVE_MODEL;
+  } catch {
     return DEFAULT_LIVE_MODEL;
   }
 }
@@ -694,9 +697,9 @@ export class GeminiLiveClient {
       setup.realtimeInputConfig = {
         automaticActivityDetection: {
           startOfSpeechSensitivity: 'START_SENSITIVITY_HIGH',
-          endOfSpeechSensitivity: 'END_SENSITIVITY_LOW',
-          prefixPaddingMs: 300,
-          silenceDurationMs: 650
+          endOfSpeechSensitivity: 'END_SENSITIVITY_HIGH',
+          prefixPaddingMs: 150,
+          silenceDurationMs: 280
         }
       };
       setup.contextWindowCompression = {
@@ -1069,10 +1072,10 @@ export class GeminiLiveClient {
 
     this.callbacks.onScreenShareChange?.(true);
 
-    // Light 512px JPEG frames every 3s to keep laptop CPU & GPU smooth
+    // Light 480px JPEG frames every 4s to keep CPU/GPU fast and non-blocking
     this.screenTimer = window.setInterval(() => {
       this.captureAndSendScreenFrame();
-    }, 3000);
+    }, 4000);
   }
 
   captureAndSendScreenFrame() {
@@ -1094,7 +1097,7 @@ export class GeminiLiveClient {
       return;
     }
 
-    const maxWidth = 512;
+    const maxWidth = 480;
     const srcW = video.videoWidth;
     const srcH = video.videoHeight;
 
@@ -1260,7 +1263,7 @@ export class GeminiLiveClient {
       return;
     }
 
-    const maxWidth = 512;
+    const maxWidth = 480;
     const srcW = video.videoWidth;
     const srcH = video.videoHeight;
 

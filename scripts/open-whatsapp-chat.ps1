@@ -10,42 +10,7 @@ Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
 Add-Type -AssemblyName System.Windows.Forms
 
-Add-Type @"
-using System;
-using System.Runtime.InteropServices;
-
-public static class Win32Helper {
-  [DllImport("user32.dll")]
-  public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
-
-  [DllImport("user32.dll")]
-  public static extern bool SetForegroundWindow(IntPtr hWnd);
-
-  [DllImport("user32.dll")]
-  public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
-
-  [DllImport("user32.dll")]
-  public static extern bool SetCursorPos(int X, int Y);
-
-  [DllImport("user32.dll")]
-  public static extern void mouse_event(uint dwFlags, int dx, int dy, uint dwData, UIntPtr dwExtraInfo);
-
-  public static void ForceForeground(IntPtr hWnd) {
-    // Brief Alt key press allows SetForegroundWindow from background processes on Windows
-    keybd_event(0x12, 0, 0, UIntPtr.Zero);
-    keybd_event(0x12, 0, 2, UIntPtr.Zero);
-    ShowWindow(hWnd, 9);
-    SetForegroundWindow(hWnd);
-  }
-
-  public static void ClickAt(int x, int y) {
-    SetCursorPos(x, y);
-    System.Threading.Thread.Sleep(40);
-    mouse_event(0x0002, 0, 0, 0, UIntPtr.Zero);
-    mouse_event(0x0004, 0, 0, 0, UIntPtr.Zero);
-  }
-}
-"@
+. (Join-Path $PSScriptRoot 'native-loader.ps1')
 
 function Get-WhatsAppWindowHandle {
   $procs = Get-Process -ErrorAction SilentlyContinue | Where-Object {
@@ -100,7 +65,7 @@ if ($hwnd -eq [IntPtr]::Zero) {
 }
 
 # 2. Focus WhatsApp window
-[Win32Helper]::ForceForeground($hwnd)
+[GanpatWinApi]::ForceForeground($hwnd)
 Start-Sleep -Milliseconds 400
 
 # 3. Focus Search box (Ctrl+F), clear it, and paste contact name
@@ -142,7 +107,7 @@ try {
       $rect = $bestItem.Current.BoundingRectangle
       $cx = [int]($rect.Left + ($rect.Width * 0.4))
       $cy = [int]($rect.Top + ($rect.Height * 0.5))
-      [Win32Helper]::ClickAt($cx, $cy)
+      [GanpatWinApi]::ClickAt($cx, $cy)
       $clicked = $true
     }
   }
