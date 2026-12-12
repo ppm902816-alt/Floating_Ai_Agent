@@ -807,23 +807,31 @@ async function executeWindowsTask(name, args = {}) {
     }
 
     case 'type_or_press_keys': {
+      const action = typeof args.action === 'string' && args.action.trim() ? args.action.trim() : 'write';
       const text = typeof args.text === 'string' ? args.text : '';
+      const findText = typeof args.findText === 'string' ? args.findText : '';
+      const replaceText = typeof args.replaceText === 'string' ? args.replaceText : '';
       const shortcut = typeof args.shortcut === 'string' ? args.shortcut.trim() : '';
+      const count = typeof args.count === 'number' && args.count > 0 ? Math.min(100, Math.round(args.count)) : 1;
       const pressEnter = Boolean(args.pressEnter);
 
-      if (!text && !shortcut && !pressEnter) {
-        return { ok: false, error: 'Provide text, shortcut, or pressEnter.' };
-      }
-
-      const psArgs = [];
+      const psArgs = ['-Action', action, '-Count', String(count), '-ExcludePid', String(process.pid)];
       if (text) psArgs.push('-Text', text);
+      if (findText) psArgs.push('-FindText', findText);
+      if (replaceText) psArgs.push('-ReplaceText', replaceText);
       if (shortcut) psArgs.push('-Shortcut', shortcut);
       if (pressEnter) psArgs.push('-PressEnter');
 
-      await runPowerShellScript('keyboard-type.ps1', psArgs, true);
+      const out = await runPowerShellScript('keyboard-type.ps1', psArgs, true);
       return {
         ok: true,
-        message: text ? `Typed "${text}".` : `Pressed ${shortcut || 'Enter'}.`
+        action,
+        message: text
+          ? `${action}: "${text}"`
+          : findText
+            ? `Replaced "${findText}" with "${replaceText}".`
+            : `Executed "${action}" (${shortcut || count}).`,
+        detail: out
       };
     }
 
@@ -852,7 +860,7 @@ async function executeWindowsTask(name, args = {}) {
 
     case 'capture_open_window': {
       const psArgs = ['-CaptureOnly', '-ExcludePid', String(process.pid)];
-      if (args.fromScreen !== false && !args.targetName) {
+      if (args.fromScreen === true && !args.targetName) {
         psArgs.push('-FromScreen');
       }
       if (typeof args.targetName === 'string' && args.targetName.trim()) {
@@ -1024,7 +1032,54 @@ function postJsonHttps(urlString, bodyObj, timeoutMs = 45000) {
   });
 }
 
-function getJsonHttps(urlString, timeoutMs = 15000) {
+const cachedImageModelsByKey = new Map();
+let cachedWorkingImageModel = '';
+
+function getBinaryHttps(urlString, timeoutMs = 15000, redirectsLeft = 3) {
+  return new Promise((resolve, reject) => {
+    const req = https.get(
+      urlString,
+      {
+        timeout: timeoutMs,
+        headers: { 'User-Agent': 'GanpatDesktopAssistant/1.0' }
+      },
+      (res) => {
+        if ([301, 302, 303, 307, 308].includes(res.statusCode) && res.headers.location && redirectsLeft > 0) {
+          const nextUrl = new URL(res.headers.location, urlString).toString();
+          res.resume();
+          getBinaryHttps(nextUrl, timeoutMs, redirectsLeft - 1).then(resolve, reject);
+          return;
+        }
+        const chunks = [];
+        res.on('data', (chunk) => chunks.push(chunk));
+        res.on('end', () => {
+          const buf = Buffer.concat(chunks);
+          const contentType = String(res.headers['content-type'] || 'image/jpeg').split(';')[0].trim();
+          if (res.statusCode >= 200 && res.statusCode < 300 && buf.length > 512 && contentType.startsWith('image/')) {
+            resolve({ buffer: buf, mimeType: contentType });
+          } else {
+            reject(new Error(`HTTP ${res.statusCode} (${contentType})`));
+          }
+        });
+      }
+    );
+    req.on('error', reject);
+    req.on('timeout', () => req.destroy(new Error('Image download timed out.')));
+  });
+}
+
+async function fetchPollinationsImage(prompt) {
+  const seed = Math.floor(Math.random() * 1000000);
+  const url = `https://image.pollinations.ai/prompt/${encodeURIComponent(prompt)}?width=768&height=768&nologo=true&seed=${seed}`;
+  const { buffer, mimeType } = await getBinaryHttps(url, 16000);
+  return {
+    data: buffer.toString('base64'),
+    mimeType,
+    modelUsed: 'pollinations-flux'
+  };
+}
+
+function getJsonHttps(urlString, timeoutMs = 8000) {
   return new Promise((resolve, reject) => {
     const req = https.get(urlString, { timeout: timeoutMs }, (res) => {
       let chunks = '';
@@ -1045,21 +1100,22 @@ function getJsonHttps(urlString, timeoutMs = 15000) {
 }
 
 async function discoverImageModels(apiKey) {
+  if (cachedImageModelsByKey.has(apiKey)) {
+    return cachedImageModelsByKey.get(apiKey);
+  }
+
   const genContentDefaults = [
     'gemini-2.5-flash-image',
-    'gemini-2.5-flash-image-preview',
-    'gemini-2.0-flash-exp-image-generation',
-    'gemini-2.0-flash-preview-image-generation',
-    'nano-banana-pro-preview'
+    'gemini-2.0-flash-exp-image-generation'
   ];
   const imagenDefaults = [
-    'imagen-3.0-generate-002',
-    'imagen-4.0-generate-001'
+    'imagen-3.0-generate-002'
   ];
 
   try {
     const data = await getJsonHttps(
-      `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`
+      `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`,
+      7000
     );
     const models = Array.isArray(data?.models) ? data.models : [];
     const discoveredGen = [];
@@ -1076,10 +1132,12 @@ async function discoverImageModels(apiKey) {
       }
     }
 
-    return {
-      genContentModels: [...new Set([...discoveredGen, ...genContentDefaults])],
-      predictModels: [...new Set([...discoveredPredict, ...imagenDefaults])]
+    const result = {
+      genContentModels: [...new Set([...discoveredGen, ...genContentDefaults])].slice(0, 2),
+      predictModels: [...new Set([...discoveredPredict, ...imagenDefaults])].slice(0, 1)
     };
+    cachedImageModelsByKey.set(apiKey, result);
+    return result;
   } catch {
     return {
       genContentModels: genContentDefaults,
@@ -1111,9 +1169,13 @@ async function callGeminiImageModel({ prompt, inputBase64 = '', mimeType = 'imag
   }
 
   const { genContentModels, predictModels } = await discoverImageModels(apiKey);
+  const tryGenModels = cachedWorkingImageModel
+    ? [cachedWorkingImageModel, ...genContentModels.filter((m) => m !== cachedWorkingImageModel)]
+    : genContentModels;
+
   let lastError = 'No image generation model succeeded on this API key.';
 
-  for (const model of genContentModels) {
+  for (const model of tryGenModels) {
     try {
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
       const parts = [];
@@ -1133,15 +1195,20 @@ async function callGeminiImageModel({ prompt, inputBase64 = '', mimeType = 'imag
         });
       }
 
-      const result = await postJsonHttps(url, {
-        contents: [{ role: 'user', parts }],
-        generationConfig: {
-          responseModalities: ['IMAGE', 'TEXT']
-        }
-      });
+      const result = await postJsonHttps(
+        url,
+        {
+          contents: [{ role: 'user', parts }],
+          generationConfig: {
+            responseModalities: ['IMAGE', 'TEXT']
+          }
+        },
+        12000
+      );
 
       const extracted = extractInlineImageFromResponse(result);
       if (extracted) {
+        cachedWorkingImageModel = model;
         return {
           image: {
             ...extracted,
@@ -1153,18 +1220,26 @@ async function callGeminiImageModel({ prompt, inputBase64 = '', mimeType = 'imag
     } catch (err) {
       lastError = `${model}: ${err.message}`;
       console.warn(`[Backend] ${lastError}`);
+      // Bail fast on quota/billing limit instead of waiting across multiple models
+      if (/429|quota|billing|limit:\s*0/i.test(err.message || '')) {
+        break;
+      }
     }
   }
 
-  // Try Imagen :predict for pure text-to-image generation
-  if (!inputBase64) {
+  // Try Imagen :predict only if not already quota-blocked
+  if (!inputBase64 && !/429|quota|billing|limit:\s*0/i.test(lastError)) {
     for (const model of predictModels) {
       try {
         const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:predict?key=${encodeURIComponent(apiKey)}`;
-        const result = await postJsonHttps(url, {
-          instances: [{ prompt }],
-          parameters: { sampleCount: 1 }
-        });
+        const result = await postJsonHttps(
+          url,
+          {
+            instances: [{ prompt }],
+            parameters: { sampleCount: 1 }
+          },
+          12000
+        );
         const pred = result?.predictions?.[0];
         if (pred?.bytesBase64Encoded) {
           return {
@@ -1190,33 +1265,45 @@ async function processGenerateAiImage(payload = {}) {
   const prompt = String(payload.prompt || '').trim();
   const apiKey = String(payload.apiKey || '').trim();
   if (!prompt) return { ok: false, error: 'Image prompt is required.' };
-  if (!apiKey) return { ok: false, error: 'Gemini API key is required for AI image generation.' };
 
   const desktopDir = dedupeExistingDirs([
     app.getPath('desktop'),
     path.join(os.homedir(), 'Desktop')
   ])[0] || app.getPath('desktop');
 
-  const { image, error } = await callGeminiImageModel({ prompt, apiKey });
-  if (!image?.data) {
-    return {
-      ok: false,
-      error: `AI image generation failed (${error}). Note: Gemini free-tier keys often have quota 0 for image generation unless billing is enabled in Google AI Studio.`
-    };
+  let finalImage = null;
+  let geminiErr = '';
+
+  if (apiKey) {
+    const { image, error } = await callGeminiImageModel({ prompt, apiKey });
+    if (image?.data) finalImage = image;
+    if (error) geminiErr = error;
   }
 
-  const ext = image.mimeType.includes('jpeg') ? 'jpg' : 'png';
+  // Fast fallback generator when Gemini image quota is 0 so spoken image generation works instantly
+  if (!finalImage) {
+    try {
+      finalImage = await fetchPollinationsImage(prompt);
+    } catch (polyErr) {
+      return {
+        ok: false,
+        error: `AI image generation failed (${geminiErr || polyErr.message}).`
+      };
+    }
+  }
+
+  const ext = finalImage.mimeType.includes('jpeg') ? 'jpg' : 'png';
   const stamp = new Date().toTimeString().slice(0, 8).replace(/:/g, '');
   const outPath = path.join(desktopDir, `ganpat_ai_${stamp}.${ext}`);
-  fs.writeFileSync(outPath, Buffer.from(image.data, 'base64'));
+  fs.writeFileSync(outPath, Buffer.from(finalImage.data, 'base64'));
 
   return {
     ok: true,
     outputPath: outPath,
-    modelUsed: image.modelUsed,
+    modelUsed: finalImage.modelUsed,
     prompt,
-    previewDataUrl: `data:${image.mimeType};base64,${image.data}`,
-    message: `Generated AI image via ${image.modelUsed} -> ${outPath}`
+    previewDataUrl: `data:${finalImage.mimeType};base64,${finalImage.data}`,
+    message: `Generated AI image via ${finalImage.modelUsed} -> ${outPath}`
   };
 }
 
@@ -1231,13 +1318,13 @@ async function processImageWithLocalBackend(payload = {}) {
   let inputBase64 = typeof args.imageBase64 === 'string' ? args.imageBase64 : '';
   let mimeType = typeof args.mimeType === 'string' ? args.mimeType : 'image/png';
 
-  // Step 1: Capture the open window (or locate target file) if raw image wasn't supplied
+  // Step 1: Locate target photo or open image window (capture screen only if fromScreen===true or no photo found)
   if (!inputBase64) {
     const capArgs = ['-CaptureOnly', '-ExcludePid', String(process.pid)];
     if (typeof args.targetName === 'string' && args.targetName.trim()) {
       capArgs.push('-TargetName', args.targetName.trim());
     }
-    if (args.fromScreen !== false && !(typeof args.targetName === 'string' && args.targetName.trim())) {
+    if (args.fromScreen === true && !(typeof args.targetName === 'string' && args.targetName.trim())) {
       capArgs.push('-FromScreen');
     }
     const capOut = await runPowerShellScript('modify-image.ps1', capArgs, true);

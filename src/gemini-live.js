@@ -208,17 +208,33 @@ const WINDOWS_TOOL_DECLARATIONS = [
   {
     name: 'type_or_press_keys',
     description:
-      'Physically type text and/or press a keyboard shortcut (enter, tab, esc, ctrl+c, ctrl+v, ctrl+a, ctrl+s, ctrl+t, ctrl+l, ctrl+f, alt+tab) into the currently focused Windows window.',
+      'Write, delete, replace, or modify words and press shortcuts in ANY currently open Windows app (Word, Notepad, Chrome, WhatsApp, Gmail, VS Code, etc.). Automatically focuses the active user app before acting.',
     parameters: {
       type: 'OBJECT',
       properties: {
+        action: {
+          type: 'STRING',
+          description: 'Action: "write" (default, paste/type text), "delete_chars" (backspace N chars), "delete_forward" (delete N chars), "delete_words" (Ctrl+Backspace N words), "delete_line" (delete current line), "clear_all" (Ctrl+A + Backspace), "replace_all" (select all and write new text), "modify_words" (find findText inside the open app and replace with replaceText).'
+        },
         text: {
           type: 'STRING',
-          description: 'Optional text to type into the active focused input.'
+          description: 'Text to write or replace all content with when action is "write" or "replace_all".'
+        },
+        findText: {
+          type: 'STRING',
+          description: 'Word or phrase to find inside the active app when action is "modify_words".'
+        },
+        replaceText: {
+          type: 'STRING',
+          description: 'Replacement word or phrase when action is "modify_words".'
+        },
+        count: {
+          type: 'INTEGER',
+          description: 'How many characters or words to delete for delete_chars / delete_forward / delete_words (default 1).'
         },
         shortcut: {
           type: 'STRING',
-          description: 'Optional shortcut key to press.'
+          description: 'Optional shortcut key to press (enter, tab, esc, backspace, delete, ctrl+a, ctrl+c, ctrl+v, ctrl+z, ctrl+s, ctrl+f, alt+tab).'
         },
         pressEnter: {
           type: 'BOOLEAN',
@@ -287,7 +303,7 @@ const WINDOWS_TOOL_DECLARATIONS = [
         },
         fromScreen: {
           type: 'BOOLEAN',
-          description: 'Defaults to true when capturing the open window; set false to prefer the latest image file on Desktop'
+          description: 'Set true ONLY if Pranav specifically asks to edit a photo currently popped up inside a window instead of an existing Desktop/Pictures photo file; leave false/unset otherwise.'
         },
         overwrite: {
           type: 'BOOLEAN',
@@ -638,8 +654,11 @@ export class GeminiLiveClient {
               'Keep every spoken answer crisp, direct, and fast (1 to 3 short sentences unless asked for deep detail).',
               'OWNER FACE RECOGNITION & CAMERA: Pranav is an Indian young man wearing dark black square glasses. When camera vision is ON, recognize Pranav when you see him and accurately identify any product or object he holds up in his hand.',
               'EMOJI REACTIONS: Whenever you answer something notable, call react_with_emoji with a rich fitting emoji (e.g. 💡 for ideas/answers, 🔥 for awesome, 💻 for code, 🖼️ for AI images, 🎨 for edits, 🎉 for celebration, ⚠️ for warning, ☕ for breaks, ✅ for success). Whenever you appreciate, praise, thank, or feel proud of Pranav, you MUST call react_with_emoji with emoji "❤️".',
-              'CRITICAL RULE FOR CODE & IMAGES: You CAN generate AI images and write/show real code directly on screen! Never say you cannot generate images or give code.',
-              '- Call generate_ai_image whenever Pranav asks you to create, draw, or generate a new AI image from a prompt.',
+              'CRITICAL RULE FOR CODE & IMAGES: You CAN generate AI images, edit photos, and write/show real code! Never say you cannot generate images or give code.',
+              'SCREENSHOT vs GENERATE IMAGE vs EDIT PHOTO (NEVER CONFUSE THESE):',
+              '1) take_screenshot: ONLY captures a screenshot of Pranav\'s current laptop screen/Desktop. NEVER call take_screenshot or modify_desktop_image when Pranav asks you to create, draw, or generate a new picture!',
+              '2) generate_ai_image: Generates a brand-new original AI picture from a spoken or typed prompt (uses NO screenshot and NO Desktop capture!). Always call generate_ai_image(prompt) immediately when Pranav asks to generate, create, or draw any image just by talking to you.',
+              '3) modify_desktop_image: Edits an existing photo file on Desktop/Pictures or an open photo window when Pranav explicitly asks to edit/modify a photo.',
               '- Call show_code_snippet whenever Pranav asks for any code, script, HTML/CSS/JS/Python/C++ snippet, or bug fix — pass the complete formatted code to show_code_snippet AND briefly explain it aloud.',
               '- SHUTDOWN PERMISSION: You have full permission to shut down yourself cleanly when Pranav says to shut down, close, turn off, or exit. Say a quick brief farewell and call shutdown_assistant.',
               'CRITICAL RULE FOR LAPTOP ACTIONS: You actually CAN perform real actions on Pranav\'s Windows laptop via your tools. Emit the matching tool call FIRST, wait for toolResponse, and ALWAYS reply verbally confirming what you did.',
@@ -648,10 +667,10 @@ export class GeminiLiveClient {
               '- Call search_in_chrome whenever asked to search on Google, search in Chrome, or type in the Google Chrome search bar.',
               '- Call play_youtube_video ONLY when asked to play or open a YouTube video.',
               '- Call open_website for opening any other website URL.',
-              '- Call take_screenshot for screenshots, passing folder ("desktop", "downloads", "pictures", "D:\\...") and filename if specified.',
+              '- Call take_screenshot ONLY when asked to take a screenshot of the screen/Desktop, passing folder ("desktop", "downloads", "pictures", "D:\\...") and filename if specified.',
               '- Call list_or_find_files to inspect or search files in File Explorer (Desktop, Downloads, Documents, Pictures, D:\\), and open_file_or_folder to open any file or folder.',
-              '- Call modify_desktop_image automatically whenever Pranav pops or opens a photo/window on his desktop and asks to modify, edit, style, enhance, brighten, blur, rotate, flip, crop, resize, or change anything in it — pass editPrompt for AI edits and NEVER ask him to upload the file manually. The UI displays a live preview card right away without interrupting your speech.',
-              '- Call type_or_press_keys to type text or press keyboard shortcuts in the active window.',
+              '- Call modify_desktop_image whenever Pranav asks to edit, enhance, filter, brighten, blur, rotate, flip, crop, resize, or modify an existing photo (pass editPrompt for AI edits, and never ask him to upload manually).',
+              '- Call type_or_press_keys to physically WRITE, DELETE (delete_chars / delete_words / delete_line / clear_all), REPLACE (replace_all), or MODIFY (modify_words with findText + replaceText) words in ANY open Windows app (Word, Notepad, Chrome, WhatsApp, Gmail, VS Code).',
               '- Call open_whatsapp_chat to open a specific contact\'s chat in WhatsApp.',
               '- Call open_windows_app or close_windows_app to launch or close WhatsApp, Edge, Chrome, Calculator, Notepad, Paint, Explorer, Settings, Spotify, VS Code, Terminal, CMD, or Task Manager.',
               '- Call control_media for play/pause, next/previous track, volume up/down, or mute.',

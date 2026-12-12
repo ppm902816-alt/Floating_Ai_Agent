@@ -19,6 +19,7 @@ const iconMicOn = document.getElementById('icon-mic-on');
 const iconMicOff = document.getElementById('icon-mic-off');
 const screenIndicator = document.getElementById('screen-indicator');
 const btnCamera = document.getElementById('btn-camera');
+const btnFloat = document.getElementById('btn-float');
 const btnGesture = document.getElementById('btn-gesture');
 const btnHideModel = document.getElementById('btn-hide-model');
 const btnSettings = document.getElementById('btn-settings');
@@ -89,7 +90,6 @@ let isShuttingDown = false;
 let depthPhase = 'idle'; // 'idle' | 'in' | 'out'
 let depthStartMs = 0;
 let arcReactorMid = null;
-let ganpatHeadTextGroup = null;
 const rgbColorHelperA = new THREE.Color();
 const rgbColorHelperB = new THREE.Color();
 const rgbColorHelperC = new THREE.Color();
@@ -136,6 +136,18 @@ let dragStartBounds = null;
 let dragCaptureEl = null;
 let dragCapturePointerId = null;
 
+// Autonomous desktop floating state
+let isAutoFloating = false;
+let floatRafId = null;
+let floatBounds = null;
+let floatWorkArea = null;
+let floatVx = 0.75;
+let floatVy = 0.5;
+let floatPosX = 0;
+let floatPosY = 0;
+let lastFloatTimestamp = 0;
+let lastFloatSentX = null;
+let lastFloatSentY = null;
 let hoverRafId = null;
 let pendingHoverX = 0;
 let pendingHoverY = 0;
@@ -811,49 +823,6 @@ function createArcReactorBackdrop() {
   rocket.add(bodyMesh, noseMesh, porthole, leftFin, rightFin, flameOuter, flameInner);
   head.scene.add(rocket);
 
-  // 3D "GANPAT" depth text behind his head (occluded cleanly behind head with true Z-depth layers)
-  const textCanvas = document.createElement('canvas');
-  textCanvas.width = 512;
-  textCanvas.height = 160;
-  const tctx = textCanvas.getContext('2d');
-  const grad = tctx.createLinearGradient(30, 0, 482, 0);
-  grad.addColorStop(0, '#f43f5e');
-  grad.addColorStop(0.5, '#f8fafc');
-  grad.addColorStop(1, '#22d3ee');
-  tctx.font = '900 104px "Segoe UI", Arial, sans-serif';
-  tctx.textAlign = 'center';
-  tctx.textBaseline = 'middle';
-  tctx.shadowColor = 'rgba(239, 68, 68, 0.85)';
-  tctx.shadowBlur = 18;
-  tctx.fillStyle = grad;
-  tctx.fillText('GANPAT', 256, 82);
-  tctx.lineWidth = 3;
-  tctx.strokeStyle = 'rgba(255, 255, 255, 0.72)';
-  tctx.strokeText('GANPAT', 256, 82);
-
-  const textTex = new THREE.CanvasTexture(textCanvas);
-  textTex.needsUpdate = true;
-
-  const textGroup = new THREE.Group();
-  textGroup.position.set(0, 1.66, -0.34);
-  for (let layer = 3; layer >= 0; layer -= 1) {
-    const isFront = layer === 0;
-    const planeMat = new THREE.MeshBasicMaterial({
-      map: textTex,
-      color: isFront ? 0xffffff : 0x450a0a,
-      transparent: true,
-      opacity: isFront ? 0.95 : 0.45 - layer * 0.08,
-      depthTest: true,
-      depthWrite: false
-    });
-    const plane = new THREE.Mesh(new THREE.PlaneGeometry(0.46, 0.145), planeMat);
-    plane.position.z = -layer * 0.012;
-    plane.renderOrder = -11;
-    textGroup.add(plane);
-  }
-  head.scene.add(textGroup);
-  ganpatHeadTextGroup = textGroup;
-
   rocket3DGroup = rocket;
   rocketFlameOuter = flameOuter;
   rocketFlameInner = flameInner;
@@ -1117,24 +1086,6 @@ async function initAvatar() {
         }
         const pulse = isSpeaking ? 1.05 + Math.sin(now * 0.01) * 0.05 : 1.0;
         arcReactorGroup.scale.setScalar(pulse);
-      }
-
-      if (ganpatHeadTextGroup) {
-        let textZ = -0.34 + Math.sin(now * 0.0018) * 0.012;
-        let textScale = 1.0;
-        if (depthPhase === 'in') {
-          const p = Math.min(1, (now - depthStartMs) / 900);
-          const eased = 1 - Math.pow(1 - p, 3);
-          textZ = -0.85 + eased * 0.51;
-          textScale = 0.45 + eased * 0.55;
-        } else if (depthPhase === 'out') {
-          const p = Math.min(1, (now - depthStartMs) / 850);
-          const eased = p * p;
-          textZ = -0.34 - eased * 0.65;
-          textScale = Math.max(0.25, 1.0 - eased * 0.65);
-        }
-        ganpatHeadTextGroup.position.set(0, 1.66, textZ);
-        ganpatHeadTextGroup.scale.setScalar(textScale);
       }
 
       if (head?.armature && depthPhase !== 'idle') {
@@ -2036,6 +1987,93 @@ async function handleChatSubmit(event) {
   }
 }
 
+async function stepAutoFloat(now) {
+  if (!isAutoFloating) return;
+
+  const modalOpen = !apiModalBackdrop.classList.contains('hidden');
+  const chatFocused = document.activeElement === chatInput;
+  const hovered = appEl.classList.contains('is-hovered');
+
+  if (!isDragging && !modalOpen && !chatFocused && !hovered && floatBounds && floatWorkArea) {
+    const dt = lastFloatTimestamp ? Math.min(60, now - lastFloatTimestamp) : 40;
+    if (dt >= 38) {
+      const speedScale = dt / 16.67;
+
+      floatPosX += floatVx * speedScale;
+      floatPosY += floatVy * speedScale;
+
+      const minX = floatWorkArea.x;
+      const maxX = Math.max(minX, floatWorkArea.x + floatWorkArea.width - floatBounds.width);
+      const minY = floatWorkArea.y;
+      const maxY = Math.max(minY, floatWorkArea.y + floatWorkArea.height - floatBounds.height);
+
+      if (floatPosX <= minX) {
+        floatPosX = minX;
+        floatVx = Math.abs(floatVx);
+      } else if (floatPosX >= maxX) {
+        floatPosX = maxX;
+        floatVx = -Math.abs(floatVx);
+      }
+
+      if (floatPosY <= minY) {
+        floatPosY = minY;
+        floatVy = Math.abs(floatVy);
+      } else if (floatPosY >= maxY) {
+        floatPosY = maxY;
+        floatVy = -Math.abs(floatVy);
+      }
+
+      const rx = Math.round(floatPosX);
+      const ry = Math.round(floatPosY);
+      if (rx !== lastFloatSentX || ry !== lastFloatSentY) {
+        lastFloatSentX = rx;
+        lastFloatSentY = ry;
+        window.electronAPI?.setWindowPosition({
+          x: rx,
+          y: ry,
+          width: floatBounds.width,
+          height: floatBounds.height
+        });
+      }
+      lastFloatTimestamp = now;
+    }
+  } else {
+    lastFloatTimestamp = now;
+  }
+
+  floatRafId = requestAnimationFrame(stepAutoFloat);
+}
+
+async function setAutoFloating(enabled) {
+  isAutoFloating = Boolean(enabled);
+  btnFloat?.classList.toggle('active', isAutoFloating);
+  btnFloat?.setAttribute('aria-pressed', String(isAutoFloating));
+  if (btnFloat) {
+    btnFloat.title = isAutoFloating ? 'Pin avatar in place' : 'Float freely around screen';
+  }
+
+  if (floatRafId !== null) {
+    cancelAnimationFrame(floatRafId);
+    floatRafId = null;
+  }
+
+  if (!isAutoFloating) return;
+
+  const [bounds, workArea] = await Promise.all([
+    window.electronAPI?.getWindowBounds?.(),
+    window.electronAPI?.getScreenWorkArea?.()
+  ]);
+
+  if (!isAutoFloating || !bounds || !workArea) return;
+
+  floatBounds = bounds;
+  floatWorkArea = workArea;
+  floatPosX = bounds.x;
+  floatPosY = bounds.y;
+  lastFloatTimestamp = performance.now();
+  floatRafId = requestAnimationFrame(stepAutoFloat);
+}
+
 function registerEventListeners() {
   window.addEventListener('mousemove', (event) => {
     scheduleHoverUpdate(event.clientX, event.clientY);
@@ -2100,6 +2138,15 @@ function registerEventListeners() {
     dragCaptureEl = null;
     dragCapturePointerId = null;
 
+    if (isAutoFloating && window.electronAPI?.getWindowBounds) {
+      const bounds = await window.electronAPI.getWindowBounds();
+      if (bounds) {
+        floatBounds = bounds;
+        floatPosX = bounds.x;
+        floatPosY = bounds.y;
+      }
+    }
+
     if (event) {
       updateHoverState(event.clientX, event.clientY);
     }
@@ -2132,6 +2179,10 @@ function registerEventListeners() {
     } catch (err) {
       showToast(err.message || 'Could not access webcam.');
     }
+  });
+
+  btnFloat?.addEventListener('click', () => {
+    setAutoFloating(!isAutoFloating);
   });
 
   btnGesture.addEventListener('click', () => {
@@ -2240,6 +2291,9 @@ function registerEventListeners() {
     }
     if (fallbackRafId !== null) {
       cancelAnimationFrame(fallbackRafId);
+    }
+    if (floatRafId !== null) {
+      cancelAnimationFrame(floatRafId);
     }
     geminiClient.disconnect();
     if (head) {
