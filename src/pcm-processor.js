@@ -17,6 +17,7 @@ class PcmProcessor extends AudioWorkletProcessor {
     this.accCount = 0;
     this.muted = false;
     this.avatarSpeaking = false;
+    this.lastListeningNotifyMs = 0;
 
     this.port.onmessage = (event) => {
       if (!event.data) return;
@@ -79,10 +80,18 @@ class PcmProcessor extends AudioWorkletProcessor {
       this.sampleIndex = 0;
       this.chunkEnergySq = 0;
 
-      // While the avatar is playing audio, strictly gate speaker bleed
-      // so laptop speakers never feed back into Gemini and repeat Jarvis's voice.
-      if (this.avatarSpeaking && rms < 0.14) {
+      // While the avatar is playing audio, drop speaker echo completely
+      // so laptop speaker bleed can never feed back into Gemini and cause repeated sentences.
+      if (this.avatarSpeaking) {
         return;
+      }
+
+      if (rms >= 0.015) {
+        const nowMs = currentTime * 1000;
+        if (nowMs - this.lastListeningNotifyMs > 650) {
+          this.lastListeningNotifyMs = nowMs;
+          this.port.postMessage({ type: 'listening', rms });
+        }
       }
 
       const base64 = this.encodeChunkToBase64();

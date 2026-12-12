@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, session, desktopCapturer, screen, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, session, desktopCapturer, screen, shell, clipboard } = require('electron');
 const http = require('http');
 const https = require('https');
 const path = require('path');
@@ -872,6 +872,27 @@ async function executeWindowsTask(name, args = {}) {
 
     case 'modify_desktop_image': {
       return await processImageWithLocalBackend(args);
+    }
+
+    case 'read_or_copy_clipboard': {
+      const action = String(args.action || 'read').trim().toLowerCase();
+      if (action === 'copy' || action === 'write') {
+        const text = typeof args.text === 'string' ? args.text : '';
+        if (!text) {
+          return { ok: false, error: 'Provide text to copy to clipboard.' };
+        }
+        clipboard.writeText(text);
+        return { ok: true, action: 'copied', length: text.length, message: 'Copied text to clipboard.' };
+      }
+
+      const current = clipboard.readText() || '';
+      return {
+        ok: true,
+        action: 'read',
+        text: current.slice(0, 4000),
+        isEmpty: !current,
+        message: current ? `Read ${current.length} characters from clipboard.` : 'Clipboard is currently empty.'
+      };
     }
 
     case 'get_system_info': {

@@ -297,6 +297,42 @@ const WINDOWS_TOOL_DECLARATIONS = [
     }
   },
   {
+    name: 'read_or_copy_clipboard',
+    description: 'Read text currently in the Windows clipboard or copy/write generated text directly to the clipboard.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        action: {
+          type: 'STRING',
+          description: 'Use "read" to inspect what Pranav copied, or "copy" to write text into the clipboard.'
+        },
+        text: {
+          type: 'STRING',
+          description: 'Text to copy into the clipboard when action is "copy".'
+        }
+      },
+      required: ['action']
+    }
+  },
+  {
+    name: 'set_timer_reminder',
+    description: 'Start a live countdown timer or reminder on Ganpat\'s HUD and alert Pranav when time is up.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        seconds: {
+          type: 'INTEGER',
+          description: 'Duration in seconds (convert minutes to seconds, e.g. 5 minutes = 300).'
+        },
+        label: {
+          type: 'STRING',
+          description: 'Short label for the timer or reminder (e.g. "Break", "Check Email", "Tea").'
+        }
+      },
+      required: ['seconds']
+    }
+  },
+  {
     name: 'get_system_info',
     description: 'Get the user\'s real local time, Windows version, screen resolution, and memory usage.'
   }
@@ -458,7 +494,7 @@ export class GeminiLiveClient {
     this.avatarSpeakingTailTimer = window.setTimeout(() => {
       this.avatarSpeakingTailTimer = null;
       this.workletNode?.port.postMessage({ type: 'set-avatar-speaking', speaking: false });
-    }, 900);
+    }, 1050);
   }
 
   getApiKey() {
@@ -543,10 +579,10 @@ export class GeminiLiveClient {
         parts: [
           {
             text: [
-              'You are Jarvis, an impressive Iron-Man-inspired Indian AI desktop companion serving your owner Pranav.',
-              'Speak with sharp Jarvis wit and warm Indian English / Hinglish charm (use "Sir", "Boss", or "Pranav" naturally, and match Hindi or Hinglish if he speaks Hindi or Hinglish).',
+              'You are Ganpat, an impressive smart Indian AI desktop companion serving your owner Pranav.',
+              'Speak with crisp confidence and warm Indian English / Hinglish / Marathi charm (use "Pranav" or "Sir" naturally, and match Hindi, Marathi, or Hinglish when he uses it).',
               'LISTENING SKILL: Pay close attention to Pranav\'s Indian English, Hindi, Marathi, and Hinglish pronunciation, soft speech, and natural pauses. Let him finish multi-part commands before acting, and if any word or name is genuinely unclear, politely ask him to repeat rather than guessing the wrong app or contact.',
-              'CRITICAL ANTI-REPEAT RULE: Speak every answer only ONCE cleanly; never repeat words, phrases, or sentences twice, and after receiving a toolResponse do not re-say anything you already spoke before the tool call.',
+              'CRITICAL ANTI-REPEAT RULE: Speak every answer strictly ONCE cleanly; never repeat sentences or phrases twice, and after receiving a toolResponse give at most one brief 1-sentence confirmation without repeating earlier words.',
               'Keep every spoken answer crisp, direct, and fast (1 to 3 short sentences unless asked for deep detail).',
               'OWNER FACE RECOGNITION & CAMERA: Pranav is an Indian young man wearing dark round glasses. When camera vision is ON, recognize Pranav when you see him and accurately identify any product or object he holds up in his hand.',
               'EMOJI REACTIONS: Whenever you answer something notable, call react_with_emoji with a fitting emoji for the topic. Whenever you appreciate, praise, thank, or feel proud of Pranav, you MUST call react_with_emoji with emoji "❤️".',
@@ -563,6 +599,8 @@ export class GeminiLiveClient {
               '- Call open_whatsapp_chat to open a specific contact\'s chat in WhatsApp.',
               '- Call open_windows_app or close_windows_app to launch or close WhatsApp, Edge, Chrome, Calculator, Notepad, Paint, Explorer, Settings, Spotify, VS Code, Terminal, CMD, or Task Manager.',
               '- Call control_media for play/pause, next/previous track, volume up/down, or mute.',
+              '- Call read_or_copy_clipboard to read text Pranav copied or copy text into his clipboard.',
+              '- Call set_timer_reminder to start a live countdown timer or reminder on the HUD.',
               '- Call get_system_info for local time, screen size, or system memory.'
             ].join(' ')
           }
@@ -870,7 +908,7 @@ export class GeminiLiveClient {
         channelCount: 1,
         echoCancellation: true,
         noiseSuppression: true,
-        autoGainControl: true
+        autoGainControl: false
       },
       video: false
     });
@@ -894,6 +932,10 @@ export class GeminiLiveClient {
     this.workletNode.port.postMessage({ type: 'set-muted', muted: this.isMuted });
 
     this.workletNode.port.onmessage = (event) => {
+      if (event.data?.type === 'listening') {
+        this.callbacks.onUserListening?.(event.data.rms);
+        return;
+      }
       if (event.data?.type === 'audio' && event.data.data) {
         this.sendJson({
           realtimeInput: {

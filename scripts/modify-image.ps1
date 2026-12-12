@@ -314,9 +314,10 @@ if ($effNorm -eq "blur") {
   $bShift = [single]($Brightness / 100.0)
   $cScale = [single](1.0 + ($Contrast / 100.0))
 
-  $m = New-Object 'single[][]' 5
-  for ($i = 0; $i -lt 5; $i++) { $m[$i] = New-Object 'single[]' 5 }
-  $m[0][0] = 1; $m[1][1] = 1; $m[2][2] = 1; $m[3][3] = 1; $m[4][4] = 1
+  [single]$m00 = 1; [single]$m01 = 0; [single]$m02 = 0
+  [single]$m10 = 0; [single]$m11 = 1; [single]$m12 = 0
+  [single]$m20 = 0; [single]$m21 = 0; [single]$m22 = 1
+  [single]$t40 = 0; [single]$t41 = 0; [single]$t42 = 0
 
   switch ($effNorm) {
     "auto_enhance" {
@@ -337,34 +338,34 @@ if ($effNorm -eq "blur") {
       $applied.Add("high_contrast") | Out-Null
     }
     "grayscale" {
-      $m[0][0] = 0.299; $m[0][1] = 0.299; $m[0][2] = 0.299
-      $m[1][0] = 0.587; $m[1][1] = 0.587; $m[1][2] = 0.587
-      $m[2][0] = 0.114; $m[2][1] = 0.114; $m[2][2] = 0.114
+      $m00 = 0.299; $m01 = 0.299; $m02 = 0.299
+      $m10 = 0.587; $m11 = 0.587; $m12 = 0.587
+      $m20 = 0.114; $m21 = 0.114; $m22 = 0.114
       $applied.Add("grayscale") | Out-Null
     }
     "sepia" {
-      $m[0][0] = 0.393; $m[0][1] = 0.349; $m[0][2] = 0.272
-      $m[1][0] = 0.769; $m[1][1] = 0.686; $m[1][2] = 0.534
-      $m[2][0] = 0.189; $m[2][1] = 0.168; $m[2][2] = 0.131
+      $m00 = 0.393; $m01 = 0.349; $m02 = 0.272
+      $m10 = 0.769; $m11 = 0.686; $m12 = 0.534
+      $m20 = 0.189; $m21 = 0.168; $m22 = 0.131
       $applied.Add("sepia") | Out-Null
     }
     "warm" {
-      $m[0][0] = 1.12; $m[1][1] = 1.03; $m[2][2] = 0.88
+      $m00 = 1.12; $m11 = 1.03; $m22 = 0.88
       $applied.Add("warm") | Out-Null
     }
     "cool" {
-      $m[0][0] = 0.90; $m[1][1] = 1.02; $m[2][2] = 1.16
+      $m00 = 0.90; $m11 = 1.02; $m22 = 1.16
       $applied.Add("cool") | Out-Null
     }
     "invert" {
-      $m[0][0] = -1; $m[1][1] = -1; $m[2][2] = -1
-      $m[4][0] = 1;  $m[4][1] = 1;  $m[4][2] = 1
+      $m00 = -1; $m11 = -1; $m22 = -1
+      $t40 = 1;  $t41 = 1;  $t42 = 1
       $applied.Add("invert") | Out-Null
     }
     "vintage" {
-      $m[0][0] = 0.62; $m[0][1] = 0.32; $m[0][2] = 0.20
-      $m[1][0] = 0.30; $m[1][1] = 0.64; $m[1][2] = 0.26
-      $m[2][0] = 0.16; $m[2][1] = 0.18; $m[2][2] = 0.52
+      $m00 = 0.62; $m01 = 0.32; $m02 = 0.20
+      $m10 = 0.30; $m11 = 0.64; $m12 = 0.26
+      $m20 = 0.16; $m21 = 0.18; $m22 = 0.52
       $bShift = [single]($bShift + 0.04)
       $applied.Add("vintage") | Out-Null
     }
@@ -372,19 +373,20 @@ if ($effNorm -eq "blur") {
 
   if ($cScale -ne 1.0 -or $bShift -ne 0.0) {
     $t = [single](0.5 * (1.0 - $cScale) + $bShift)
-    for ($r = 0; $r -lt 3; $r++) {
-      for ($c = 0; $c -lt 3; $c++) {
-        $m[$r][$c] = [single]($m[$r][$c] * $cScale)
-      }
-    }
-    $m[4][0] = [single]($m[4][0] + $t)
-    $m[4][1] = [single]($m[4][1] + $t)
-    $m[4][2] = [single]($m[4][2] + $t)
+    $m00 *= $cScale; $m01 *= $cScale; $m02 *= $cScale
+    $m10 *= $cScale; $m11 *= $cScale; $m12 *= $cScale
+    $m20 *= $cScale; $m21 *= $cScale; $m22 *= $cScale
+    $t40 += $t; $t41 += $t; $t42 += $t
     if ($Brightness -ne 0) { $applied.Add("brightness_$Brightness") | Out-Null }
     if ($Contrast -ne 0) { $applied.Add("contrast_$Contrast") | Out-Null }
   }
 
-  $cm = New-Object System.Drawing.Imaging.ColorMatrix($m)
+  $cm = [System.Drawing.Imaging.ColorMatrix]::new()
+  $cm.Matrix00 = [single]$m00; $cm.Matrix01 = [single]$m01; $cm.Matrix02 = [single]$m02
+  $cm.Matrix10 = [single]$m10; $cm.Matrix11 = [single]$m11; $cm.Matrix12 = [single]$m12
+  $cm.Matrix20 = [single]$m20; $cm.Matrix21 = [single]$m21; $cm.Matrix22 = [single]$m22
+  $cm.Matrix40 = [single]$t40; $cm.Matrix41 = [single]$t41; $cm.Matrix42 = [single]$t42
+
   $ia = New-Object System.Drawing.Imaging.ImageAttributes
   $ia.SetColorMatrix($cm)
 

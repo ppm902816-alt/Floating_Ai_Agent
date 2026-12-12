@@ -3,6 +3,7 @@ import { TalkingHead } from '@met4citizen/talkinghead';
 import { GeminiLiveClient } from './gemini-live.js';
 
 const API_KEY_STORAGE_KEY = 'gemini_live_api_key';
+const HIDE_MODEL_STORAGE_KEY = 'ganpat_hide_model';
 
 const appEl = document.getElementById('app');
 const avatarContainer = document.getElementById('avatar-container');
@@ -19,8 +20,12 @@ const screenIndicator = document.getElementById('screen-indicator');
 const btnCamera = document.getElementById('btn-camera');
 const btnFloat = document.getElementById('btn-float');
 const btnGesture = document.getElementById('btn-gesture');
+const btnHideModel = document.getElementById('btn-hide-model');
 const btnSettings = document.getElementById('btn-settings');
 
+const timerPill = document.getElementById('timer-pill');
+const timerTextEl = document.getElementById('timer-text');
+const btnCancelTimer = document.getElementById('btn-cancel-timer');
 const reactionBubble = document.getElementById('reaction-bubble');
 const reactionEmojiEl = document.getElementById('reaction-emoji');
 const reactionLabelEl = document.getElementById('reaction-label');
@@ -35,10 +40,17 @@ const btnOpenPreview = document.getElementById('btn-open-preview');
 const gestureBar = document.getElementById('gesture-bar');
 const chatForm = document.getElementById('chat-form');
 const chatInput = document.getElementById('chat-input');
+const btnBarMic = document.getElementById('btn-bar-mic');
+const barMicOn = document.getElementById('bar-mic-on');
+const barMicOff = document.getElementById('bar-mic-off');
+const btnBarHide = document.getElementById('btn-bar-hide');
+const barEyeOpen = document.getElementById('bar-eye-open');
+const barEyeOff = document.getElementById('bar-eye-off');
 
 const apiModalBackdrop = document.getElementById('api-modal-backdrop');
 const apiForm = document.getElementById('api-form');
 const apiKeyInput = document.getElementById('api-key-input');
+const chkHideModel = document.getElementById('chk-hide-model');
 const btnCloseModal = document.getElementById('btn-close-modal');
 const btnClearKey = document.getElementById('btn-clear-key');
 
@@ -54,10 +66,19 @@ let rocketFlameInner = null;
 let rocketSparks = [];
 let rocketActive = false;
 let rocketElapsed = 0;
-let glossyTargetGlow = 0;
-let glossyCurrentGlow = 0;
+let glossyTargetGlow = 0.48;
+let glossyCurrentGlow = 0.48;
 let glossySweepProgress = 1.2;
 let hasGreetedThisLaunch = false;
+let isModelHidden = localStorage.getItem(HIDE_MODEL_STORAGE_KEY) === 'true';
+let countdownInterval = null;
+let countdownRemainingSec = 0;
+let countdownLabel = '';
+let lastListeningEmojiAt = 0;
+let arcReactorMid = null;
+const rgbColorHelperA = new THREE.Color();
+const rgbColorHelperB = new THREE.Color();
+const rgbColorHelperC = new THREE.Color();
 let fallbackGroup = null;
 let fallbackMouthMesh = null;
 let fallbackRingMesh = null;
@@ -349,16 +370,17 @@ function updateHoverState(clientX, clientY) {
   const overChat = isPointInsideElement(clientX, clientY, chatForm);
   const overBanner = isPointInsideElement(clientX, clientY, fallbackBanner);
   const overPreview = isPointInsideElement(clientX, clientY, imagePreviewCard);
-  const overAvatar = hitTestAvatar(clientX, clientY);
+  const overTimer = isPointInsideElement(clientX, clientY, timerPill);
+  const overAvatar = !isModelHidden && hitTestAvatar(clientX, clientY);
 
   appEl.classList.toggle('is-avatar-hovered', overAvatar);
 
-  if (overAvatar || overPill || overBanner || overPreview) {
+  if (overAvatar || overPill || overBanner || overPreview || overTimer) {
     appEl.classList.add('is-hovered');
     setMousePassThrough(false);
   } else {
     appEl.classList.remove('is-hovered');
-    setMousePassThrough(!(overChat || chatFocused || overPreview));
+    setMousePassThrough(!(overChat || chatFocused || overPreview || overTimer));
   }
 }
 
@@ -645,11 +667,12 @@ function createArcReactorBackdrop() {
         float rimGloss = smoothstep(0.62, 0.92, r) * smoothstep(1.0, 0.88, r);
         float diag = p.x * 0.72 + p.y * 0.72;
         float sweepBand = exp(-pow((diag - uSweep) * 5.2, 2.0));
+        float angle = atan(p.y, p.x);
 
-        vec3 baseAura = mix(vec3(0.06, 0.65, 0.92), vec3(0.98, 0.75, 0.24), rimGloss * 0.65);
-        vec3 color = baseAura * (0.45 * softEdge + 0.85 * rimGloss) + vec3(0.92, 0.98, 1.0) * sweepBand * 1.15;
-        float alpha = (0.38 * softEdge + 0.42 * rimGloss + 0.55 * sweepBand * softEdge) * uGlow;
-        gl_FragColor = vec4(color, clamp(alpha, 0.0, 0.88));
+        vec3 rgbColor = 0.5 + 0.5 * cos(uTime * 1.6 + angle * 2.0 + vec3(0.0, 2.094, 4.188));
+        vec3 color = rgbColor * (0.55 * softEdge + 0.95 * rimGloss) + vec3(0.95, 0.98, 1.0) * sweepBand * 1.05;
+        float alpha = (0.34 * softEdge + 0.44 * rimGloss + 0.52 * sweepBand * softEdge) * clamp(uGlow, 0.45, 1.0);
+        gl_FragColor = vec4(color, clamp(alpha, 0.0, 0.9));
       }
     `
   });
@@ -660,7 +683,7 @@ function createArcReactorBackdrop() {
 
   head.scene.add(group);
 
-  // 3D Burning Rocket positioned strictly BEHIND Jarvis (z = -0.35, occluded cleanly by avatar)
+  // 3D Burning Rocket positioned strictly BEHIND Ganpat (z = -0.35, occluded cleanly by avatar)
   const rocket = new THREE.Group();
   rocket.name = 'JarvisRocket3D';
   rocket.visible = false;
@@ -736,6 +759,7 @@ function createArcReactorBackdrop() {
   arcReactorGroup = group;
   arcReactorOuter = outerRing;
   arcReactorInner = innerRing;
+  arcReactorMid = midTorus;
 }
 
 function applyBlackHairToHeadMaterial(mat) {
@@ -855,8 +879,8 @@ function attachOwnerGlassesToHead() {
 
 function applyOpenJacketToOutfitMaterial(mat) {
   mat.color.setHex(0xffffff);
-  mat.roughness = 0.72;
-  mat.metalness = 0.12;
+  mat.roughness = 0.68;
+  mat.metalness = 0.10;
   mat.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -876,25 +900,34 @@ function applyOpenJacketToOutfitMaterial(mat) {
       .replace(
         '#include <map_fragment>',
         `#include <map_fragment>
-        // Render an open jet-black jacket with a crisp white t-shirt visible down the center chest
-        float openHalfWidth = 0.064 + clamp((vJacketRestPos.y - 1.22) * 0.14, 0.0, 0.036);
+        // Properly tailored black open coat with white crew-neck t-shirt & contoured lapels
+        float yNorm = clamp((vJacketRestPos.y - 1.15) / 0.34, 0.0, 1.0);
+        float openHalfW = mix(0.044, 0.082, smoothstep(0.0, 0.95, yNorm));
+        float lapelW = mix(0.010, 0.044, smoothstep(0.15, 0.95, yNorm));
         float absX = abs(vJacketRestPos.x);
-        bool inFrontOpen = (vJacketRestPos.z > 0.015) && (absX < openHalfWidth);
-        bool onLapelSeam = (vJacketRestPos.z > 0.015) && (absX >= openHalfWidth) && (absX < openHalfWidth + 0.012);
-        if (inFrontOpen) {
-          diffuseColor.rgb = vec3(0.96, 0.97, 0.99);
-        } else if (onLapelSeam) {
-          diffuseColor.rgb = vec3(0.085, 0.09, 0.11);
+
+        bool isFront = vJacketRestPos.z > 0.015;
+        bool inWhiteTee = isFront && (absX < openHalfW);
+        bool onLapel = isFront && (absX >= openHalfW) && (absX < openHalfW + lapelW);
+        bool onSeam = isFront && ((abs(absX - openHalfW) < 0.005) || (abs(absX - (openHalfW + lapelW)) < 0.004));
+
+        if (inWhiteTee) {
+          float neckShadow = smoothstep(1.46, 1.51, vJacketRestPos.y) * 0.08;
+          diffuseColor.rgb = vec3(0.95, 0.96, 0.98) - vec3(neckShadow);
+        } else if (onSeam) {
+          diffuseColor.rgb = vec3(0.018, 0.020, 0.026);
+        } else if (onLapel) {
+          diffuseColor.rgb = vec3(0.088, 0.095, 0.112);
         } else {
-          diffuseColor.rgb = vec3(0.032, 0.034, 0.042);
+          diffuseColor.rgb = vec3(0.045, 0.048, 0.056);
         }`
       );
   };
-  mat.customProgramCacheKey = () => 'jarvis-open-black-jacket-v2';
+  mat.customProgramCacheKey = () => 'ganpat-open-black-coat-v3';
   mat.needsUpdate = true;
 }
 
-function attachOpenJacketLapels() {
+function attachNecklaceToNeck() {
   if (!head?.armature) return;
   const spine2 = head.armature.getObjectByName('Spine2');
   const neck = head.armature.getObjectByName('Neck');
@@ -905,41 +938,38 @@ function attachOpenJacketLapels() {
   neck.getWorldPosition(neckWorld);
   const neckLocal = spine2.worldToLocal(neckWorld.clone());
 
-  const jacketGroup = new THREE.Group();
-  jacketGroup.name = 'OpenJacketLapels';
+  const necklaceGroup = new THREE.Group();
+  necklaceGroup.name = 'NecklaceChain';
 
-  const jacketMat = new THREE.MeshStandardMaterial({
-    color: 0x0b0d12,
-    roughness: 0.58,
-    metalness: 0.16
+  const chainMat = new THREE.MeshStandardMaterial({
+    color: 0xe2e8f0,
+    roughness: 0.22,
+    metalness: 0.92
   });
 
-  // Raised stand collar around sides/back of neck leaving front open for the white t-shirt
-  const collar = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.078, 0.084, 0.045, 24, 1, true, Math.PI * 0.28, Math.PI * 1.44),
-    new THREE.MeshStandardMaterial({
-      color: 0x0b0d12,
-      roughness: 0.58,
-      metalness: 0.16,
-      side: THREE.DoubleSide
-    })
+  // Metallic chain hugging the lower neck & resting cleanly on upper collarbone
+  const chainRing = new THREE.Mesh(
+    new THREE.TorusGeometry(0.072, 0.0038, 12, 42),
+    chainMat
   );
-  collar.position.set(neckLocal.x, neckLocal.y - 0.015, neckLocal.z + 0.01);
+  chainRing.position.set(neckLocal.x, neckLocal.y - 0.036, neckLocal.z + 0.030);
+  chainRing.rotation.x = Math.PI * 0.5 + 0.40;
 
-  // Subtle folded front lapels framing the white t-shirt opening
-  const makeLapel = (side) => {
-    const lapel = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.15, 0.014), jacketMat);
-    lapel.position.set(
-      neckLocal.x + side * 0.078,
-      neckLocal.y - 0.115,
-      neckLocal.z + 0.112
-    );
-    lapel.rotation.set(0.14, side * -0.26, side * 0.16);
-    return lapel;
-  };
+  // Minimalist metallic medallion pendant resting at the center chest above t-shirt
+  const pendantMat = new THREE.MeshStandardMaterial({
+    color: 0xfbbf24,
+    roughness: 0.20,
+    metalness: 0.94
+  });
+  const pendant = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.0095, 0.0095, 0.003, 20),
+    pendantMat
+  );
+  pendant.rotation.x = Math.PI * 0.5 - 0.22;
+  pendant.position.set(neckLocal.x, neckLocal.y - 0.070, neckLocal.z + 0.095);
 
-  jacketGroup.add(collar, makeLapel(-1), makeLapel(1));
-  spine2.add(jacketGroup);
+  necklaceGroup.add(chainRing, pendant);
+  spine2.add(necklaceGroup);
 }
 
 async function initAvatar() {
@@ -967,14 +997,27 @@ async function initAvatar() {
       const now = performance.now();
 
       if (arcReactorGroup) {
-        if (arcReactorOuter) arcReactorOuter.rotation.z += step * (isSpeaking ? 1.4 : 0.45);
-        if (arcReactorInner) arcReactorInner.rotation.z -= step * (isSpeaking ? 1.9 : 0.7);
+        const tSec = now * 0.001;
+        if (arcReactorOuter) {
+          arcReactorOuter.rotation.z += step * (isSpeaking ? 1.4 : 0.45);
+          rgbColorHelperA.setHSL((tSec * 0.18) % 1, 0.9, 0.58);
+          arcReactorOuter.material.color.copy(rgbColorHelperA);
+        }
+        if (arcReactorInner) {
+          arcReactorInner.rotation.z -= step * (isSpeaking ? 1.9 : 0.7);
+          rgbColorHelperB.setHSL(((tSec * 0.18) + 0.33) % 1, 0.9, 0.58);
+          arcReactorInner.material.color.copy(rgbColorHelperB);
+        }
+        if (arcReactorMid) {
+          rgbColorHelperC.setHSL(((tSec * 0.18) + 0.66) % 1, 0.9, 0.62);
+          arcReactorMid.material.color.copy(rgbColorHelperC);
+        }
         const pulse = isSpeaking ? 1.05 + Math.sin(now * 0.01) * 0.05 : 1.0;
         arcReactorGroup.scale.setScalar(pulse);
       }
 
       if (glossyDiscMat) {
-        const target = isSpeaking ? 1.0 : glossyTargetGlow;
+        const target = isSpeaking ? 1.0 : Math.max(0.48, glossyTargetGlow);
         glossyCurrentGlow += (target - glossyCurrentGlow) * Math.min(1, step * 7.5);
         if (glossySweepProgress < 1.35) {
           glossySweepProgress += step * 1.65;
@@ -1082,7 +1125,7 @@ async function initAvatar() {
         }
       });
       attachOwnerGlassesToHead();
-      attachOpenJacketLapels();
+      attachNecklaceToNeck();
       createArcReactorBackdrop();
       fallbackBanner.classList.add('hidden');
       head.start();
@@ -1131,6 +1174,88 @@ function updateUiState() {
   btnMic.title = isMuted ? 'Unmute Microphone' : 'Mute Microphone';
   iconMicOn.classList.toggle('hidden', isMuted);
   iconMicOff.classList.toggle('hidden', !isMuted);
+
+  if (btnBarMic) {
+    btnBarMic.classList.toggle('muted', isMuted);
+    btnBarMic.setAttribute('aria-pressed', String(isMuted));
+    btnBarMic.title = isMuted ? 'Unmute Microphone' : 'Mute Microphone';
+    barMicOn?.classList.toggle('hidden', isMuted);
+    barMicOff?.classList.toggle('hidden', !isMuted);
+  }
+
+  appEl.classList.toggle('is-model-hidden', isModelHidden);
+  btnHideModel?.classList.toggle('active', isModelHidden);
+  btnHideModel?.setAttribute('aria-pressed', String(isModelHidden));
+  btnBarHide?.classList.toggle('active', isModelHidden);
+  btnBarHide?.setAttribute('aria-pressed', String(isModelHidden));
+  barEyeOpen?.classList.toggle('hidden', isModelHidden);
+  barEyeOff?.classList.toggle('hidden', !isModelHidden);
+  if (chkHideModel) {
+    chkHideModel.checked = isModelHidden;
+  }
+}
+
+function toggleMuteState() {
+  isMuted = !isMuted;
+  geminiClient.setMuted(isMuted);
+  if (isMuted) {
+    showReactionEmoji('🔇', 'Muted', 2000);
+  } else {
+    showReactionEmoji('🎙️', 'Mic On', 2000);
+  }
+  updateUiState();
+}
+
+function setModelHidden(hidden) {
+  isModelHidden = Boolean(hidden);
+  localStorage.setItem(HIDE_MODEL_STORAGE_KEY, String(isModelHidden));
+  updateUiState();
+}
+
+function formatTimerClock(totalSec) {
+  const m = Math.floor(totalSec / 60);
+  const s = totalSec % 60;
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
+function clearCountdownTimer() {
+  if (countdownInterval !== null) {
+    clearInterval(countdownInterval);
+    countdownInterval = null;
+  }
+  countdownRemainingSec = 0;
+  timerPill?.classList.add('hidden');
+}
+
+function startCountdownTimer(seconds, label = 'Timer') {
+  clearCountdownTimer();
+  const clamped = Math.max(1, Math.min(86400, Math.round(Number(seconds) || 0)));
+  countdownRemainingSec = clamped;
+  countdownLabel = (label || 'Timer').trim();
+
+  const renderTick = () => {
+    if (timerTextEl) {
+      timerTextEl.textContent = `${countdownLabel}: ${formatTimerClock(countdownRemainingSec)}`;
+    }
+  };
+
+  renderTick();
+  timerPill?.classList.remove('hidden');
+
+  countdownInterval = window.setInterval(() => {
+    countdownRemainingSec -= 1;
+    if (countdownRemainingSec <= 0) {
+      clearCountdownTimer();
+      showReactionEmoji('⏰', `${countdownLabel} done!`, 4500);
+      triggerGlossyRocketFx(true, 2600);
+      showToast(`⏰ ${countdownLabel} finished!`, 5000, true);
+      if (isConnected) {
+        geminiClient.sendText(`[TIMER DONE]: Briefly alert Pranav once that the "${countdownLabel}" timer has finished.`);
+      }
+      return;
+    }
+    renderTick();
+  }, 1000);
 }
 
 /**
@@ -1283,14 +1408,14 @@ const geminiClient = new GeminiLiveClient({
       isConnected = true;
       if (detail !== 'resumed' && !hasGreetedThisLaunch) {
         hasGreetedThisLaunch = true;
-        // Friendly greeting whenever Jarvis opens
+        // Friendly greeting whenever Ganpat opens
         triggerHandGesture('handup', 2.4, false);
         showReactionEmoji('👋', 'Hello Pranav', 3200);
         triggerGlossyRocketFx(true, 2400);
         window.setTimeout(() => {
           if (isConnected) {
             geminiClient.sendText(
-              '[STARTUP GREETING]: Greet Pranav immediately on opening by saying ONLY this exact sentence once warmly: "Hello Pranav, How are you?"'
+              '[STARTUP GREETING]: Greet Pranav immediately on opening by saying ONLY this exact sentence once warmly: "Hello Pranav, I am Ganpat, how I can help you?"'
             );
           }
         }, 260);
@@ -1358,6 +1483,14 @@ const geminiClient = new GeminiLiveClient({
     }
     updateUiState();
   },
+  onUserListening: () => {
+    if (isSpeaking || isMuted) return;
+    const now = performance.now();
+    if (now - lastListeningEmojiAt > 1400) {
+      lastListeningEmojiAt = now;
+      showReactionEmoji('👂', 'Listening...', 1600);
+    }
+  },
   onTranscript: (chunkText) => {
     turnTranscriptBuffer += ` ${chunkText}`;
     if (!turnHadExplicitEmoji) {
@@ -1377,6 +1510,15 @@ const geminiClient = new GeminiLiveClient({
     }
   },
   onToolCall: async (call) => {
+    if (call.name === 'set_timer_reminder') {
+      const secs = Number(call.args?.seconds) || 60;
+      const lbl = call.args?.label || 'Timer';
+      startCountdownTimer(secs, lbl);
+      showReactionEmoji('⏰', `${lbl} set`, 2800);
+      triggerGlossyRocketFx(true, 2400);
+      return { ok: true, seconds: secs, label: lbl, message: `Timer "${lbl}" started for ${secs} seconds.` };
+    }
+
     if (call.name === 'react_with_emoji') {
       const emoji = call.args?.emoji || '✨';
       const label = call.args?.label || '';
@@ -1484,6 +1626,8 @@ const geminiClient = new GeminiLiveClient({
       else if (call.name === 'play_youtube_video') showReactionEmoji('🎬', 'Playing', 2600);
       else if (call.name === 'list_or_find_files' || call.name === 'open_file_or_folder') {
         showReactionEmoji('🔍', 'Found!', 2600);
+      } else if (call.name === 'read_or_copy_clipboard') {
+        showReactionEmoji('📋', 'Clipboard', 2600);
       }
 
       if (result.message) {
@@ -1840,11 +1984,13 @@ function registerEventListeners() {
 
   btnConnect.addEventListener('click', handleConnectToggle);
 
-  btnMic.addEventListener('click', () => {
-    isMuted = !isMuted;
-    geminiClient.setMuted(isMuted);
-    updateUiState();
-  });
+  btnMic.addEventListener('click', toggleMuteState);
+  btnBarMic?.addEventListener('click', toggleMuteState);
+
+  btnHideModel?.addEventListener('click', () => setModelHidden(!isModelHidden));
+  btnBarHide?.addEventListener('click', () => setModelHidden(!isModelHidden));
+  chkHideModel?.addEventListener('change', (e) => setModelHidden(e.target.checked));
+  btnCancelTimer?.addEventListener('click', clearCountdownTimer);
 
   btnCamera.addEventListener('click', async () => {
     if (!isConnected) return;

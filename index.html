@@ -8,10 +8,17 @@
   </head>
   <body>
     <div id="app" class="app">
-      <!-- Subtle Iron Man HUD label (below the model) -->
-      <div class="hud-badge" aria-hidden="true">
+      <!-- Subtle Ganpat HUD label (below the model) -->
+      <div id="hud-badge" class="hud-badge" aria-hidden="true">
         <span class="arc-core"></span>
-        <span>J.A.R.V.I.S.</span>
+        <span>G.A.N.P.A.T.</span>
+      </div>
+
+      <!-- Focus Timer / Reminder countdown pill (new feature) -->
+      <div id="timer-pill" class="timer-pill hidden" role="status" aria-live="polite">
+        <span class="timer-dot"></span>
+        <span id="timer-text" class="timer-text">05:00</span>
+        <button id="btn-cancel-timer" class="timer-close" type="button" title="Cancel timer">×</button>
       </div>
 
       <!-- Behind-avatar glossy answer shimmer & burning rocket launch FX -->
@@ -182,6 +189,21 @@
         </button>
 
         <button
+          id="btn-hide-model"
+          class="pill-btn icon-btn"
+          type="button"
+          title="Hide / Show 3D Model"
+          aria-pressed="false"
+        >
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M9.88 9.88a3 3 0 1 0 4.24 4.24" />
+            <path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68" />
+            <path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61" />
+            <line x1="2" x2="22" y1="2" y2="22" />
+          </svg>
+        </button>
+
+        <button
           id="btn-settings"
           class="pill-btn icon-btn"
           type="button"
@@ -194,15 +216,54 @@
         </button>
       </div>
 
-      <!-- Always-ready typing box docked cleanly below Jarvis -->
+      <!-- Always-ready red command bar docked below Ganpat -->
       <form id="chat-form" class="chat-bar" autocomplete="off">
+        <button
+          id="btn-bar-mic"
+          class="bar-icon-btn"
+          type="button"
+          title="Mute / Unmute Microphone"
+          aria-pressed="false"
+        >
+          <svg id="bar-mic-on" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
+            <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+            <line x1="12" x2="12" y1="19" y2="22" />
+          </svg>
+          <svg id="bar-mic-off" class="hidden" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="2" x2="22" y1="2" y2="22" />
+            <path d="M18.89 13.23A7.12 7.12 0 0 0 19 12v-2" />
+            <path d="M5 10v2a7 7 0 0 0 12 5" />
+            <path d="M15 9.34V5a3 3 0 0 0-5.68-1.33" />
+            <path d="M9 9v3a3 3 0 0 0 5.12 2.12" />
+            <line x1="12" x2="12" y1="19" y2="22" />
+          </svg>
+        </button>
         <input
           id="chat-input"
           class="chat-input"
           type="text"
-          placeholder="Command Jarvis..."
+          placeholder="Command Ganpat..."
           maxlength="500"
         />
+        <button
+          id="btn-bar-hide"
+          class="bar-icon-btn"
+          type="button"
+          title="Hide / Show Model"
+          aria-pressed="false"
+        >
+          <svg id="bar-eye-open" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z" />
+            <circle cx="12" cy="12" r="3" />
+          </svg>
+          <svg id="bar-eye-off" class="hidden" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M9.88 9.88a3 3 0 1 0 4.24 4.24" />
+            <path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68" />
+            <path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61" />
+            <line x1="2" x2="22" y1="2" y2="22" />
+          </svg>
+        </button>
         <button id="btn-send-chat" class="chat-send-btn" type="submit" title="Send message">
           <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
             <line x1="22" x2="11" y1="2" y2="13" />
@@ -230,6 +291,10 @@
             spellcheck="false"
             required
           />
+          <label class="modal-toggle-row">
+            <input id="chk-hide-model" type="checkbox" />
+            <span>Hide 3D avatar model</span>
+          </label>
           <div class="api-modal-actions">
             <button id="btn-clear-key" class="modal-btn secondary" type="button">Clear</button>
             <button id="btn-save-key" class="modal-btn primary" type="submit">Save Key</button>
