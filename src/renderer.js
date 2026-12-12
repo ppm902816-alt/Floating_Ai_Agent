@@ -47,13 +47,25 @@ const btnCloseCode = document.getElementById('btn-close-code');
 const gestureBar = document.getElementById('gesture-bar');
 const chatForm = document.getElementById('chat-form');
 const chatInput = document.getElementById('chat-input');
+const btnBarPlus = document.getElementById('btn-bar-plus');
+const btnBarCamera = document.getElementById('btn-bar-camera');
 const btnBarMic = document.getElementById('btn-bar-mic');
 const barMicOn = document.getElementById('bar-mic-on');
 const barMicOff = document.getElementById('bar-mic-off');
+const btnBarClose = document.getElementById('btn-bar-close');
+const barHomeHandle = document.getElementById('bar-home-handle');
+const plusMenu = document.getElementById('plus-menu');
+const btnMenuChat = document.getElementById('btn-menu-chat');
+const btnMenuConnect = document.getElementById('btn-menu-connect');
+const btnMenuConnectLabel = document.getElementById('btn-menu-connect-label');
+const btnMenuFloat = document.getElementById('btn-menu-float');
 const btnBarHide = document.getElementById('btn-bar-hide');
-const barEyeOpen = document.getElementById('bar-eye-open');
-const barEyeOff = document.getElementById('bar-eye-off');
+const btnMenuHideLabel = document.getElementById('btn-menu-hide-label');
 const btnBarSettings = document.getElementById('btn-bar-settings');
+const btnMenuShutdown = document.getElementById('btn-menu-shutdown');
+const chatDrawer = document.getElementById('chat-drawer');
+const chatMessagesEl = document.getElementById('chat-messages');
+const btnCloseChatDrawer = document.getElementById('btn-close-chat-drawer');
 
 const apiModalBackdrop = document.getElementById('api-modal-backdrop');
 const apiForm = document.getElementById('api-form');
@@ -185,6 +197,48 @@ function appendChatMemory(role, rawText) {
     localStorage.setItem(CHAT_MEMORY_STORAGE_KEY, JSON.stringify(list));
   } catch {
     // Ignore storage quota errors
+  }
+  renderChatDrawer();
+}
+
+function renderChatDrawer() {
+  if (!chatMessagesEl || !chatDrawer || chatDrawer.classList.contains('hidden')) return;
+  const list = loadChatMemory();
+  chatMessagesEl.textContent = '';
+  if (list.length === 0) {
+    const emptyEl = document.createElement('div');
+    emptyEl.className = 'chat-msg-empty';
+    emptyEl.textContent = 'No messages yet. Ask Ganpat anything!';
+    chatMessagesEl.appendChild(emptyEl);
+    return;
+  }
+  for (const item of list) {
+    const msgEl = document.createElement('div');
+    msgEl.className = `chat-msg ${item.role === 'user' ? 'user' : 'assistant'}`;
+    msgEl.textContent = item.text;
+    chatMessagesEl.appendChild(msgEl);
+  }
+  chatMessagesEl.scrollTop = chatMessagesEl.scrollHeight;
+}
+
+function setPlusMenuOpen(open) {
+  if (!plusMenu) return;
+  const shouldOpen = Boolean(open);
+  plusMenu.classList.toggle('hidden', !shouldOpen);
+  btnBarPlus?.classList.toggle('active', shouldOpen);
+  btnBarPlus?.setAttribute('aria-expanded', String(shouldOpen));
+  if (shouldOpen) {
+    setMousePassThrough(false);
+  }
+}
+
+function setChatDrawerOpen(open) {
+  if (!chatDrawer) return;
+  const shouldOpen = Boolean(open);
+  chatDrawer.classList.toggle('hidden', !shouldOpen);
+  if (shouldOpen) {
+    renderChatDrawer();
+    setMousePassThrough(false);
   }
 }
 
@@ -492,8 +546,10 @@ function hitTestAvatar(clientX, clientY) {
 function updateHoverState(clientX, clientY) {
   const modalOpen = !apiModalBackdrop.classList.contains('hidden');
   const gestureOpen = !gestureBar.classList.contains('hidden');
+  const plusOpen = plusMenu && !plusMenu.classList.contains('hidden');
+  const drawerOpen = chatDrawer && !chatDrawer.classList.contains('hidden');
   const chatFocused = document.activeElement === chatInput;
-  if (modalOpen || gestureOpen || isDragging) {
+  if (modalOpen || gestureOpen || plusOpen || isDragging) {
     appEl.classList.add('is-hovered');
     setMousePassThrough(false);
     return;
@@ -501,6 +557,8 @@ function updateHoverState(clientX, clientY) {
 
   const overPill = appEl.classList.contains('is-hovered') && isPointInsideElement(clientX, clientY, controlPill);
   const overChat = isPointInsideElement(clientX, clientY, chatForm);
+  const overHandle = isPointInsideElement(clientX, clientY, barHomeHandle);
+  const overDrawer = drawerOpen && isPointInsideElement(clientX, clientY, chatDrawer);
   const overBanner = isPointInsideElement(clientX, clientY, fallbackBanner);
   const overPreview = isPointInsideElement(clientX, clientY, imagePreviewCard);
   const overCode = isPointInsideElement(clientX, clientY, codePreviewCard);
@@ -514,7 +572,7 @@ function updateHoverState(clientX, clientY) {
     setMousePassThrough(false);
   } else {
     appEl.classList.remove('is-hovered');
-    setMousePassThrough(!(overChat || chatFocused || overPreview || overCode || overTimer));
+    setMousePassThrough(!(overChat || overHandle || overDrawer || chatFocused || overPreview || overCode || overTimer));
   }
 }
 
@@ -1333,14 +1391,33 @@ function updateUiState() {
     barMicOff?.classList.toggle('hidden', !isMuted);
   }
 
+  appEl.classList.toggle('is-speaking', isSpeaking);
   appEl.classList.toggle('is-model-hidden', isModelHidden);
   appEl.classList.toggle('is-rgb-off', !isRgbEnabled);
   btnHideModel?.classList.toggle('active', isModelHidden);
   btnHideModel?.setAttribute('aria-pressed', String(isModelHidden));
   btnBarHide?.classList.toggle('active', isModelHidden);
   btnBarHide?.setAttribute('aria-pressed', String(isModelHidden));
-  barEyeOpen?.classList.toggle('hidden', isModelHidden);
-  barEyeOff?.classList.toggle('hidden', !isModelHidden);
+  btnBarClose?.classList.toggle('active', isModelHidden);
+  btnBarClose?.setAttribute('aria-pressed', String(isModelHidden));
+  if (btnBarClose) {
+    btnBarClose.title = isModelHidden ? 'Show 3D Model' : 'Clear text or Hide 3D Model';
+  }
+  if (btnBarCamera) {
+    btnBarCamera.classList.toggle('active', isCameraOn);
+    btnBarCamera.setAttribute('aria-pressed', String(isCameraOn));
+    btnBarCamera.title = isCameraOn ? 'Turn Camera Off' : 'Toggle Camera Vision';
+  }
+  if (btnMenuHideLabel) {
+    btnMenuHideLabel.textContent = isModelHidden ? 'Show 3D Model' : 'Hide 3D Model';
+  }
+  if (btnMenuConnectLabel) {
+    btnMenuConnectLabel.textContent = isConnecting
+      ? 'Connecting...'
+      : isConnected
+        ? 'Disconnect Live'
+        : 'Connect Live';
+  }
   if (chkHideModel) {
     chkHideModel.checked = isModelHidden;
   }
@@ -1981,6 +2058,7 @@ async function handleConnectToggle() {
 }
 
 function openApiModal() {
+  setPlusMenuOpen(false);
   apiKeyInput.value = localStorage.getItem(API_KEY_STORAGE_KEY) || '';
   apiModalBackdrop.classList.remove('hidden');
   appEl.classList.add('is-modal-open');
@@ -2061,6 +2139,7 @@ async function handleChatSubmit(event) {
   if (sent) {
     appendChatMemory('user', text);
     chatInput.value = '';
+    chatForm.classList.remove('has-text');
     showThinkingEmoji(5000);
   } else {
     showToast('Still connecting... try sending again in a moment.');
@@ -2160,13 +2239,16 @@ function registerEventListeners() {
   });
 
   document.addEventListener('mouseleave', () => {
+    const plusOpen = plusMenu && !plusMenu.classList.contains('hidden');
+    const drawerOpen = chatDrawer && !chatDrawer.classList.contains('hidden');
     if (
       !isDragging &&
       apiModalBackdrop.classList.contains('hidden') &&
-      gestureBar.classList.contains('hidden')
+      gestureBar.classList.contains('hidden') &&
+      !plusOpen
     ) {
       appEl.classList.remove('is-hovered', 'is-avatar-hovered');
-      setMousePassThrough(document.activeElement !== chatInput);
+      setMousePassThrough(!drawerOpen && document.activeElement !== chatInput);
     }
   });
 
@@ -2267,7 +2349,59 @@ function registerEventListeners() {
   window.addEventListener('keydown', handleShortcutKeydown);
 
   btnHideModel?.addEventListener('click', () => setModelHidden(!isModelHidden));
-  btnBarHide?.addEventListener('click', () => setModelHidden(!isModelHidden));
+  btnBarHide?.addEventListener('click', () => {
+    setPlusMenuOpen(false);
+    setModelHidden(!isModelHidden);
+  });
+  btnBarPlus?.addEventListener('click', (event) => {
+    event.stopPropagation();
+    setPlusMenuOpen(plusMenu?.classList.contains('hidden'));
+  });
+  btnMenuChat?.addEventListener('click', () => {
+    setPlusMenuOpen(false);
+    setChatDrawerOpen(chatDrawer?.classList.contains('hidden'));
+  });
+  btnCloseChatDrawer?.addEventListener('click', () => {
+    setChatDrawerOpen(false);
+  });
+  btnMenuConnect?.addEventListener('click', () => {
+    setPlusMenuOpen(false);
+    handleConnectToggle();
+  });
+  btnMenuFloat?.addEventListener('click', () => {
+    setPlusMenuOpen(false);
+    setAutoFloating(!isAutoFloating);
+  });
+  btnMenuShutdown?.addEventListener('click', () => {
+    setPlusMenuOpen(false);
+    executeAppShutdown('Goodbye Pranav!');
+  });
+  btnBarClose?.addEventListener('click', () => {
+    if (chatInput.value.trim()) {
+      chatInput.value = '';
+      chatForm.classList.remove('has-text');
+      chatInput.focus();
+      return;
+    }
+    if (chatDrawer && !chatDrawer.classList.contains('hidden')) {
+      setChatDrawerOpen(false);
+      return;
+    }
+    setModelHidden(!isModelHidden);
+  });
+  barHomeHandle?.addEventListener('pointerdown', (event) => {
+    startDragSession(event, barHomeHandle);
+  });
+  window.addEventListener('pointerdown', (event) => {
+    if (
+      plusMenu &&
+      !plusMenu.classList.contains('hidden') &&
+      !plusMenu.contains(event.target) &&
+      !btnBarPlus?.contains(event.target)
+    ) {
+      setPlusMenuOpen(false);
+    }
+  });
   chkHideModel?.addEventListener('change', (e) => setModelHidden(e.target.checked));
   chkRgbGlow?.addEventListener('change', (e) => setRgbEnabled(e.target.checked));
   btnModalShutdown?.addEventListener('click', () => {
@@ -2276,8 +2410,11 @@ function registerEventListeners() {
   });
   btnCancelTimer?.addEventListener('click', clearCountdownTimer);
 
-  btnCamera.addEventListener('click', async () => {
-    if (!isConnected) return;
+  const toggleCameraVision = async () => {
+    if (!isConnected) {
+      showToast('Connect to Gemini Live first to use camera.', 2400);
+      return;
+    }
     try {
       const next = !isCameraOn;
       await geminiClient.setCameraEnabled(next);
@@ -2285,7 +2422,9 @@ function registerEventListeners() {
     } catch (err) {
       showToast(err.message || 'Could not access webcam.');
     }
-  });
+  };
+  btnCamera.addEventListener('click', toggleCameraVision);
+  btnBarCamera?.addEventListener('click', toggleCameraVision);
 
   btnFloat?.addEventListener('click', () => {
     setAutoFloating(!isAutoFloating);
@@ -2311,6 +2450,9 @@ function registerEventListeners() {
   });
 
   chatForm.addEventListener('submit', handleChatSubmit);
+  chatInput.addEventListener('input', () => {
+    chatForm.classList.toggle('has-text', chatInput.value.trim().length > 0);
+  });
 
   chatInput.addEventListener('focus', () => {
     setMousePassThrough(false);
@@ -2394,6 +2536,7 @@ function registerEventListeners() {
     localStorage.removeItem(CHAT_MEMORY_STORAGE_KEY);
     userSpeechBuffer = '';
     turnTranscriptBuffer = '';
+    renderChatDrawer();
     showToast('Saved chat memory cleared.', 2500, true);
   });
 
