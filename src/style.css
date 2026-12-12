@@ -352,7 +352,7 @@ body {
   pointer-events: none;
   z-index: 3;
   transform: translate(22px, 0px) scale(1);
-  animation: emoji-pop-behind 0.42s cubic-bezier(0.18, 1.35, 0.38, 1) forwards;
+  animation: emoji-pop-behind 0.18s cubic-bezier(0.22, 1.25, 0.36, 1) forwards;
 }
 
 .reaction-bubble.is-heart .reaction-emoji {

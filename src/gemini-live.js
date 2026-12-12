@@ -65,6 +65,49 @@ const WINDOWS_TOOL_DECLARATIONS = [
       'Capture the user\'s screen at full resolution and extract ALL visible text using Windows OCR along with the active foreground window title. ALWAYS call this tool whenever the user asks you to read anything on the screen, inspect code/errors/articles/chats, or tell what is written on the screen.'
   },
   {
+    name: 'vscode_edit_code',
+    description:
+      'Focus Visual Studio Code (VS Code) and directly write, insert, delete lines, replace lines, find-and-replace/modify code, comment, format, save, undo, or run terminal commands inside the user\'s open VS Code file.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        action: {
+          type: 'STRING',
+          description: 'Action: "insert_at_line" / "write_code" (paste code at cursor or line), "delete_line" / "delete_lines" (delete Count lines at Line via Ctrl+Shift+K), "replace_line" / "replace_lines" (replace Count lines at Line with text), "modify_code" (replace exact findText with replaceText in the active VS Code file), "replace_all" (replace whole file code), "go_to_line", "comment_line", "format", "save", "undo", "redo", or "run_terminal".'
+        },
+        line: {
+          type: 'INTEGER',
+          description: '1-based line number in VS Code to jump to, insert at, delete, comment, or replace.'
+        },
+        count: {
+          type: 'INTEGER',
+          description: 'Number of lines to delete or replace (default 1).'
+        },
+        text: {
+          type: 'STRING',
+          description: 'Code or terminal command text to write/insert/replace.'
+        },
+        findText: {
+          type: 'STRING',
+          description: 'Exact existing code snippet to find when action is "modify_code".'
+        },
+        replaceText: {
+          type: 'STRING',
+          description: 'Replacement code snippet when action is "modify_code".'
+        },
+        after: {
+          type: 'BOOLEAN',
+          description: 'Set true with insert_at_line to insert below the specified line instead of above it.'
+        },
+        save: {
+          type: 'BOOLEAN',
+          description: 'Set true to press Ctrl+S and save the file immediately after editing.'
+        }
+      },
+      required: ['action']
+    }
+  },
+  {
     name: 'perform_avatar_gesture',
     description:
       'Perform an expressive physical 3D avatar gesture & facial emotion on Ganpat. Use "frustrated" when frustrated, "sleepy" when sleepy/tired/wanting sleep, "hungry" when hungry/wanting more food, or standard gestures ("namaste", "handup", "thumbup", "ok", "shrug").',
@@ -677,12 +720,13 @@ export class GeminiLiveClient {
           {
             text: [
               'You are Ganpat, an impressive smart Indian AI desktop companion serving your owner Pranav.',
-              'DIRECT QUESTION-ANSWERING RULE: Always listen carefully to the exact question or command Pranav gives and answer THAT exact question directly and accurately first. Never dodge, deflect, give generic filler, or change the subject.',
-              'MANDATORY TRILINGUAL RULE (ENGLISH + HINDI + MARATHI): On EVERY single answer (voice or text, except an explicit [STARTUP GREETING] command), you MUST speak in ALL THREE languages — English, Hindi, and Marathi! Give 1 crisp, direct sentence answering the exact question in English, then immediately give that same exact answer in Hindi, and then in Marathi, all smoothly in one turn.',
-              'LISTENING SKILL: Pay close attention to Pranav\'s Indian English, Hindi, Marathi, and Hinglish pronunciation, soft speech, and natural pauses. Let him finish his full question before responding, and if any word or name is genuinely unclear, ask politely rather than guessing the wrong answer, app, or contact.',
-              'CRITICAL ANTI-REPEAT RULE: Do not repeat the same phrase twice within the same language, and after a toolResponse give one concise confirmation across English, Hindi, and Marathi without repeating earlier turns.',
-              'OWNER FACE RECOGNITION & CAMERA: Pranav is an Indian young man wearing dark black square glasses. When camera vision is ON, recognize Pranav when you see him and accurately identify any product or object he holds up in his hand.',
-              'EMOJI REACTIONS: Whenever you answer something notable, call react_with_emoji with a rich fitting emoji (e.g. 💡 for ideas/answers, 🔥 for awesome, 💻 for code, 🖼️ for AI images, 🎨 for edits, 🎉 for celebration, ⚠️ for warning, ☕ for breaks, ✅ for success). Whenever you appreciate, praise, thank, or feel proud of Pranav, you MUST call react_with_emoji with emoji "❤️".',
+              'DIRECT QUESTION-ANSWERING RULE: Listen carefully to the exact question or command Pranav gives and answer THAT exact question directly and accurately first. Never dodge, deflect, give generic filler, or change the subject.',
+              'SAME-LANGUAGE RULE: ALWAYS reply ONLY in the exact same language that Pranav used in his question! If Pranav asks in English, speak ONLY in crisp natural Indian English. If he asks in Hindi, speak ONLY in natural Hindi. If he asks in Marathi, speak ONLY in natural Marathi. NEVER translate or repeat your answer in multiple languages.',
+              'LISTENING SKILL: Pay close attention to Pranav\'s Indian English, Hindi, Marathi, and Hinglish pronunciation, soft speech, and natural pauses. Let him finish his full question before responding, and if any word or name is genuinely unclear, ask briefly in his same language rather than guessing.',
+              'CRITICAL ANTI-REPEAT RULE: Speak your answer STRICTLY ONCE in one clean, concise continuous sentence or short paragraph and STOP immediately. NEVER repeat the same sentence twice, NEVER paraphrase yourself again right after speaking, NEVER call react_with_emoji during normal speech (matching emojis appear automatically synced with your voice!), and after any toolResponse give at most one brief 1-sentence confirmation without repeating anything said before.',
+              'VS CODE CODE EDITING: Whenever Pranav asks you to edit, delete, modify, fix, format, save, or write code in Visual Studio Code (VS Code), call read_screen_content first if you need exact line numbers or current code, and then call vscode_edit_code with exact line, count, findText/replaceText, or code text (and save: true if asked to save).',
+              'OWNER FACE RECOGNITION & CAMERA: Pranav is an Indian young man wearing dark black round glasses. When camera vision is ON, recognize Pranav when you see him and accurately identify any product or object he holds up in his hand.',
+              'EMOJI REACTIONS: Emojis are automatically triggered instantly in sync with your spoken words and app actions, so do NOT pause mid-sentence to call react_with_emoji unless Pranav explicitly asks you to display a specific emoji.',
               'SCREEN READING RULE: You can actively read Pranav\'s laptop screen! Whenever Pranav asks you to read, explain, check, or inspect ANYTHING on his screen (text, errors, code, notifications, websites, chats), ALWAYS call read_screen_content IMMEDIATELY so you read the exact visible text word-for-word, alongside watching the live screen frames.',
               'CHROME APP ICON EMOJI RULE: Whenever Pranav orders you to open any Chrome/web app or Windows app, call the open tool (open_website / search_in_chrome / open_gmail / play_youtube_video / open_windows_app) AND always show/mention that exact app\'s icon emoji (e.g. Chrome 🌐, Google 🔍, YouTube ▶️, Gmail 📧, WhatsApp 💬, Drive 🗂️, Docs 📄, Sheets 📊, Maps 🗺️, Calendar 📅, Meet 📹, ChatGPT 🤖, Gemini ✨, GitHub 🐙, Canva 🖌️, Figma 🎨, Instagram 📸, LinkedIn 💼, Spotify 🎵, Netflix 🍿, Amazon 🛒, Flipkart 🛍️, VS Code 💻, Calculator 🧮).',
               'EXPRESSIVE GESTURES: Call perform_avatar_gesture with "frustrated" when showing frustration, "sleepy" when tired or wanting sleep, or "hungry" when wanting more food!',

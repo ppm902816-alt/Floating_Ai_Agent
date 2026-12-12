@@ -131,6 +131,8 @@ let lastEditedImagePath = '';
 let userSpeechBuffer = '';
 let turnTranscriptBuffer = '';
 let turnHadExplicitEmoji = false;
+let lastTurnEmojiKey = '';
+let pendingSpeechEmoji = null;
 let speakingGestureTimer = null;
 let speakingGestureIndex = 0;
 
@@ -378,25 +380,30 @@ function showReactionEmoji(emoji, label = '', durationMs = 3600) {
     reactionTimer = null;
   }
 
+  const sameEmojiActive =
+    !reactionBubble.classList.contains('hidden') && reactionEmojiEl.textContent === emoji;
+
   reactionEmojiEl.textContent = emoji;
   reactionLabelEl.textContent = label || '';
   reactionBubble.classList.toggle('is-heart', emoji.includes('❤️') || emoji.includes('❤'));
   reactionBubble.classList.remove('hidden');
 
-  // Restart pop animation cleanly
-  reactionBubble.style.animation = 'none';
-  void reactionBubble.offsetWidth;
-  reactionBubble.style.animation = '';
+  if (!sameEmojiActive) {
+    // Restart pop animation only when the emoji actually changes (prevents mid-voice stutter/lag)
+    reactionBubble.style.animation = 'none';
+    void reactionBubble.offsetWidth;
+    reactionBubble.style.animation = '';
 
-  if (hasRealAvatar && head?.armature) {
-    try {
-      if (head.animEmojis && head.animEmojis[emoji]) {
-        head.playGesture(emoji, 2.5, false, 500);
-      } else if (emoji.includes('❤️') || emoji.includes('❤')) {
-        head.playGesture('😍', 2.5, false, 500);
+    if (hasRealAvatar && head?.armature) {
+      try {
+        if (head.animEmojis && head.animEmojis[emoji]) {
+          head.playGesture(emoji, 2.2, false, 350);
+        } else if (emoji.includes('❤️') || emoji.includes('❤')) {
+          head.playGesture('😍', 2.2, false, 350);
+        }
+      } catch {
+        // Ignore unsupported emoji animation
       }
-    } catch {
-      // Ignore unsupported emoji animation
     }
   }
 
@@ -460,7 +467,7 @@ function detectContextualEmojiFromTranscript(text) {
 
   // Appreciation / praise / warmth -> ❤️
   if (
-    /\b(great job|well done|proud|awesome|amazing|brilliant|fantastic|love|appreciate|thank you|thanks|superb|nice work|shabaash|shabash|badhiya|kamaal|zabardast|wah)\b/.test(
+    /\b(great job|well done|proud|awesome|amazing|brilliant|fantastic|love|appreciate|thank you|thanks|superb|nice work|shabaash|shabash|badhiya|kamaal|zabardast|wah|dhanyawad|khup chan|chhan|mast)\b/.test(
       lower
     )
   ) {
@@ -474,7 +481,7 @@ function detectContextualEmojiFromTranscript(text) {
   if (/\b(haha|funny|joke|lol)\b/.test(lower)) return { emoji: '😂', label: '' };
   if (/\b(file|folder|explorer|desktop|downloads)\b/.test(lower)) return { emoji: '📁', label: '' };
   if (/\b(opened|launched|chrome|edge|search|rocket)\b/.test(lower)) return { emoji: '🚀', label: '' };
-  if (/\b(code|python|javascript|html|css|script|function|program|bug)\b/.test(lower)) return { emoji: '💻', label: '' };
+  if (/\b(code|vs code|vscode|python|javascript|html|css|c\+\+|cpp|script|function|program|bug|loop|edited|deleted line)\b/.test(lower)) return { emoji: '💻', label: '' };
   if (/\b(idea|tip|hint|answer|solution|remember|concept)\b/.test(lower)) return { emoji: '💡', label: '' };
   if (/\b(fire|lit|epic|mindblown|killer|incredible)\b/.test(lower)) return { emoji: '🔥', label: '' };
   if (/\b(congrat|party|celebrate|winner|success|done|completed)\b/.test(lower)) return { emoji: '🎉', label: '' };
@@ -1047,64 +1054,59 @@ function attachOwnerGlassesToHead() {
     clearcoat: 1.0,
     clearcoatRoughness: 0.08,
     transparent: true,
-    opacity: 0.88,
+    opacity: 0.90,
     side: THREE.DoubleSide
   });
 
-  // Big bold black square sunglasses frames with dark black glass lenses
-  const rimSize = eyeDist * 0.78;
-  const barT = eyeDist * 0.072;
-  const halfSep = eyeDist * 0.56;
+  // Big bold ROUND glasses frames with dark black glass lenses
+  const rimRadius = eyeDist * 0.40;
+  const tubeT = eyeDist * 0.042;
+  const halfSep = eyeDist * 0.54;
 
-  const makeSquareRim = (cx) => {
+  const makeRoundRim = (cx) => {
     const rim = new THREE.Group();
     rim.position.set(cx, 0, 0);
 
-    const topBar = new THREE.Mesh(new THREE.BoxGeometry(rimSize + barT, barT * 1.1, barT), frameMat);
-    topBar.position.y = rimSize * 0.5;
-    const botBar = new THREE.Mesh(new THREE.BoxGeometry(rimSize + barT, barT * 0.95, barT), frameMat);
-    botBar.position.y = -rimSize * 0.5;
-    const leftBar = new THREE.Mesh(new THREE.BoxGeometry(barT, rimSize, barT), frameMat);
-    leftBar.position.x = -rimSize * 0.5;
-    const rightBar = new THREE.Mesh(new THREE.BoxGeometry(barT, rimSize, barT), frameMat);
-    rightBar.position.x = rimSize * 0.5;
+    const frameRing = new THREE.Mesh(new THREE.TorusGeometry(rimRadius, tubeT, 12, 36), frameMat);
     const lens = new THREE.Mesh(
-      new THREE.BoxGeometry(rimSize - barT * 0.45, rimSize - barT * 0.45, barT * 0.35),
+      new THREE.CylinderGeometry(rimRadius - tubeT * 0.35, rimRadius - tubeT * 0.35, tubeT * 0.45, 32),
       lensMat
     );
+    lens.rotation.x = Math.PI * 0.5;
 
-    rim.add(topBar, botBar, leftBar, rightBar, lens);
+    rim.add(frameRing, lens);
     return rim;
   };
 
-  const bridgeLen = Math.max(0.008, (halfSep - rimSize * 0.5) * 2 + barT * 0.6);
+  const bridgeLen = Math.max(0.008, (halfSep - rimRadius) * 2 + tubeT * 0.8);
   const bridge = new THREE.Mesh(
-    new THREE.BoxGeometry(bridgeLen, barT, barT),
+    new THREE.CylinderGeometry(tubeT * 0.72, tubeT * 0.72, bridgeLen, 10),
     frameMat
   );
-  bridge.position.set(0, rimSize * 0.28, 0);
+  bridge.rotation.z = Math.PI * 0.5;
+  bridge.position.set(0, rimRadius * 0.22, 0);
 
   const templeLen = eyeDist * 1.48;
   const leftTemple = new THREE.Mesh(
-    new THREE.BoxGeometry(barT * 0.8, barT * 0.9, templeLen),
+    new THREE.BoxGeometry(tubeT * 1.15, tubeT * 1.25, templeLen),
     frameMat
   );
-  leftTemple.position.set(-halfSep - rimSize * 0.5, rimSize * 0.34, -templeLen * 0.5);
+  leftTemple.position.set(-halfSep - rimRadius, rimRadius * 0.25, -templeLen * 0.5);
 
   const rightTemple = new THREE.Mesh(
-    new THREE.BoxGeometry(barT * 0.8, barT * 0.9, templeLen),
+    new THREE.BoxGeometry(tubeT * 1.15, tubeT * 1.25, templeLen),
     frameMat
   );
-  rightTemple.position.set(halfSep + rimSize * 0.5, rimSize * 0.34, -templeLen * 0.5);
+  rightTemple.position.set(halfSep + rimRadius, rimRadius * 0.25, -templeLen * 0.5);
 
-  glasses.add(makeSquareRim(-halfSep), makeSquareRim(halfSep), bridge, leftTemple, rightTemple);
+  glasses.add(makeRoundRim(-halfSep), makeRoundRim(halfSep), bridge, leftTemple, rightTemple);
   headBone.add(glasses);
 }
 
 function applyOpenJacketToOutfitMaterial(mat) {
   mat.color.setHex(0xffffff);
-  mat.roughness = 0.68;
-  mat.metalness = 0.10;
+  mat.roughness = 0.64;
+  mat.metalness = 0.08;
   mat.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -1124,30 +1126,30 @@ function applyOpenJacketToOutfitMaterial(mat) {
       .replace(
         '#include <map_fragment>',
         `#include <map_fragment>
-        // Properly tailored black open coat with white crew-neck t-shirt & contoured lapels
+        // Crisp white open jacket with black inner t-shirt & contoured white lapels
         float yNorm = clamp((vJacketRestPos.y - 1.15) / 0.34, 0.0, 1.0);
         float openHalfW = mix(0.044, 0.082, smoothstep(0.0, 0.95, yNorm));
         float lapelW = mix(0.010, 0.044, smoothstep(0.15, 0.95, yNorm));
         float absX = abs(vJacketRestPos.x);
 
         bool isFront = vJacketRestPos.z > 0.015;
-        bool inWhiteTee = isFront && (absX < openHalfW);
+        bool inBlackInner = isFront && (absX < openHalfW);
         bool onLapel = isFront && (absX >= openHalfW) && (absX < openHalfW + lapelW);
         bool onSeam = isFront && ((abs(absX - openHalfW) < 0.005) || (abs(absX - (openHalfW + lapelW)) < 0.004));
 
-        if (inWhiteTee) {
-          float neckShadow = smoothstep(1.46, 1.51, vJacketRestPos.y) * 0.08;
-          diffuseColor.rgb = vec3(0.95, 0.96, 0.98) - vec3(neckShadow);
+        if (inBlackInner) {
+          float neckShadow = smoothstep(1.46, 1.51, vJacketRestPos.y) * 0.015;
+          diffuseColor.rgb = vec3(0.036, 0.038, 0.045) - vec3(neckShadow);
         } else if (onSeam) {
-          diffuseColor.rgb = vec3(0.018, 0.020, 0.026);
+          diffuseColor.rgb = vec3(0.68, 0.72, 0.78);
         } else if (onLapel) {
-          diffuseColor.rgb = vec3(0.088, 0.095, 0.112);
+          diffuseColor.rgb = vec3(0.98, 0.985, 0.995);
         } else {
-          diffuseColor.rgb = vec3(0.045, 0.048, 0.056);
+          diffuseColor.rgb = vec3(0.91, 0.93, 0.96);
         }`
       );
   };
-  mat.customProgramCacheKey = () => 'ganpat-open-black-coat-v3';
+  mat.customProgramCacheKey = () => 'ganpat-white-jacket-black-inner-v1';
   mat.needsUpdate = true;
 }
 
@@ -1948,6 +1950,8 @@ const geminiClient = new GeminiLiveClient({
     fallbackSpeechEnergy = 0;
     turnTranscriptBuffer = '';
     turnHadExplicitEmoji = false;
+    lastTurnEmojiKey = '';
+    pendingSpeechEmoji = null;
     isSpeaking = false;
     clearGlossyRocketFx();
     stopSpeakingGestures();
@@ -1985,9 +1989,15 @@ const geminiClient = new GeminiLiveClient({
     }
     turnTranscriptBuffer += ` ${chunkText}`;
     if (!turnHadExplicitEmoji) {
-      const match = detectContextualEmojiFromTranscript(turnTranscriptBuffer);
-      if (match) {
-        showReactionEmoji(match.emoji, match.label, 3200);
+      const recentWindow = turnTranscriptBuffer.slice(-80);
+      const match = detectContextualEmojiFromTranscript(recentWindow);
+      if (match && lastTurnEmojiKey !== match.emoji) {
+        lastTurnEmojiKey = match.emoji;
+        if (isSpeaking) {
+          showReactionEmoji(match.emoji, match.label, 3000);
+        } else {
+          pendingSpeechEmoji = match;
+        }
       }
     }
   },
@@ -1995,6 +2005,8 @@ const geminiClient = new GeminiLiveClient({
     flushPendingMemoryTurns();
     turnTranscriptBuffer = '';
     turnHadExplicitEmoji = false;
+    lastTurnEmojiKey = '';
+    pendingSpeechEmoji = null;
     flushPrebuffer();
     hasStartedUtteranceStream = false;
     if (head?.isStreaming) {
@@ -2189,7 +2201,12 @@ const geminiClient = new GeminiLiveClient({
         showReactionEmoji(appIcon.emoji, appIcon.label, 3400);
         result.appEmoji = appIcon.emoji;
         result.appLabel = appIcon.label;
-      } else if (call.name === 'take_screenshot') showReactionEmoji('📸', 'Captured', 2800);
+      } else if (call.name === 'vscode_edit_code') {
+        turnHadExplicitEmoji = true;
+        showReactionEmoji('💻', 'VS Code Edited', 2800);
+      } else if (call.name === 'take_screenshot') {
+        showReactionEmoji('📸', 'Captured', 2800);
+      }
       else if (call.name === 'list_or_find_files' || call.name === 'open_file_or_folder') {
         showReactionEmoji('🔍', 'Found!', 2600);
       } else if (call.name === 'read_or_copy_clipboard') {
@@ -2267,6 +2284,11 @@ async function handleConnectToggle() {
             thinkingPauseTimer = null;
           }
           geminiClient.setAvatarSpeaking(true);
+          if (pendingSpeechEmoji) {
+            const nextEmoji = pendingSpeechEmoji;
+            pendingSpeechEmoji = null;
+            showReactionEmoji(nextEmoji.emoji, nextEmoji.label, 3000);
+          }
           triggerGlossyRocketFx(true, 2600);
           startSpeakingGestures();
           updateUiState();

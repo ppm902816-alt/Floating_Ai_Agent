@@ -941,6 +941,38 @@ async function executeWindowsTask(name, args = {}) {
       };
     }
 
+    case 'vscode_edit_code': {
+      const action = typeof args.action === 'string' && args.action.trim() ? args.action.trim() : 'write';
+      const line = typeof args.line === 'number' && args.line > 0 ? Math.round(args.line) : 0;
+      const count = typeof args.count === 'number' && args.count > 0 ? Math.min(100, Math.round(args.count)) : 1;
+      const text = typeof args.text === 'string' ? args.text : '';
+      const findText = typeof args.findText === 'string' ? args.findText : '';
+      const replaceText = typeof args.replaceText === 'string' ? args.replaceText : '';
+      const save = Boolean(args.save);
+      const after = Boolean(args.after);
+
+      const psArgs = ['-Action', action, '-Count', String(count), '-ExcludePid', String(process.pid)];
+      if (line > 0) psArgs.push('-Line', String(line));
+      if (text) psArgs.push('-Text', text);
+      if (findText) psArgs.push('-FindText', findText);
+      if (replaceText) psArgs.push('-ReplaceText', replaceText);
+      if (save) psArgs.push('-Save');
+      if (after) psArgs.push('-After');
+
+      const out = await runPowerShellScript('vscode-edit.ps1', psArgs, true);
+      return {
+        ok: true,
+        action,
+        line,
+        message: findText
+          ? `VS Code: replaced "${findText}" -> "${replaceText}"`
+          : line > 0
+            ? `VS Code: ${action} at line ${line}`
+            : `VS Code: ${action} completed.`,
+        detail: out
+      };
+    }
+
     case 'control_media': {
       const action = String(args.action || '').trim().toLowerCase();
       const keyMap = {
