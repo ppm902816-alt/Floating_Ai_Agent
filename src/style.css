@@ -183,6 +183,66 @@ body {
   animation: depth-recede 0.85s cubic-bezier(0.5, 0, 0.85, 0.35) forwards;
 }
 
+/* Sleeping Ganpat closing animation overlay */
+.sleep-zzz-overlay {
+  position: absolute;
+  top: 28px;
+  right: 68px;
+  width: 72px;
+  height: 78px;
+  pointer-events: none;
+  z-index: 14;
+}
+
+.sleep-z {
+  position: absolute;
+  font-weight: 800;
+  color: #bae6fd;
+  text-shadow: 0 0 12px rgba(56, 189, 248, 0.8), 0 2px 6px rgba(0, 0, 0, 0.55);
+  opacity: 0;
+  animation: sleep-float-z 1.8s ease-out infinite;
+}
+
+.sleep-z.z1 {
+  left: 6px;
+  bottom: 6px;
+  font-size: 18px;
+  animation-delay: 0s;
+}
+
+.sleep-z.z2 {
+  left: 24px;
+  bottom: 24px;
+  font-size: 24px;
+  animation-delay: 0.45s;
+}
+
+.sleep-z.z3 {
+  left: 44px;
+  bottom: 42px;
+  font-size: 30px;
+  animation-delay: 0.9s;
+}
+
+@keyframes sleep-float-z {
+  0% {
+    opacity: 0;
+    transform: translateY(10px) scale(0.7) rotate(-8deg);
+  }
+  30% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(12px, -32px) scale(1.18) rotate(8deg);
+  }
+}
+
+.app.is-sleeping .glossy-halo {
+  opacity: 0.28;
+  filter: saturate(0.55) brightness(0.75);
+}
+
 @keyframes depth-emerge {
   0% {
     opacity: 0;

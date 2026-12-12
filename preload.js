@@ -16,5 +16,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
     const handler = () => callback();
     ipcRenderer.on('toggle-mic-mute', handler);
     return () => ipcRenderer.removeListener('toggle-mic-mute', handler);
+  },
+  onRequestSleepShutdown: (callback) => {
+    const handler = () => callback();
+    ipcRenderer.on('request-sleep-shutdown', handler);
+    return () => ipcRenderer.removeListener('request-sleep-shutdown', handler);
   }
 });

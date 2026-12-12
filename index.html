@@ -84,6 +84,13 @@
       <!-- Transparent WebGL canvas container for TalkingHead -->
       <div id="avatar-container" class="avatar-container"></div>
 
+      <!-- Sleeping Ganpat Zzz overlay during close animation -->
+      <div id="sleep-zzz-overlay" class="sleep-zzz-overlay hidden" aria-hidden="true">
+        <span class="sleep-z z1">Z</span>
+        <span class="sleep-z z2">z</span>
+        <span class="sleep-z z3">z</span>
+      </div>
+
       <!-- Shown only when no GLB avatar could be loaded -->
       <div id="fallback-banner" class="fallback-banner hidden" role="status">
         <div class="fallback-title">3D Placeholder Active</div>
@@ -102,6 +109,9 @@
         <button class="gesture-btn" type="button" data-gesture="thumbup" title="Thumbs Up">👍</button>
         <button class="gesture-btn" type="button" data-gesture="ok" title="OK">👌</button>
         <button class="gesture-btn" type="button" data-gesture="shrug" title="Shrug">🤷</button>
+        <button class="gesture-btn" type="button" data-gesture="frustrated" title="Frustrated">😤</button>
+        <button class="gesture-btn" type="button" data-gesture="sleepy" title="Want Sleep">😴</button>
+        <button class="gesture-btn" type="button" data-gesture="hungry" title="Want More Food">🍔</button>
       </div>
 
       <!-- Minimal floating control pill (visible on hover) -->

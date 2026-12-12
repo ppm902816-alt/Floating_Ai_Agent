@@ -60,9 +60,33 @@ const WINDOWS_TOOL_DECLARATIONS = [
     }
   },
   {
+    name: 'read_screen_content',
+    description:
+      'Capture the user\'s screen at full resolution and extract ALL visible text using Windows OCR along with the active foreground window title. ALWAYS call this tool whenever the user asks you to read anything on the screen, inspect code/errors/articles/chats, or tell what is written on the screen.'
+  },
+  {
+    name: 'perform_avatar_gesture',
+    description:
+      'Perform an expressive physical 3D avatar gesture & facial emotion on Ganpat. Use "frustrated" when frustrated, "sleepy" when sleepy/tired/wanting sleep, "hungry" when hungry/wanting more food, or standard gestures ("namaste", "handup", "thumbup", "ok", "shrug").',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        gesture: {
+          type: 'STRING',
+          description: 'Gesture name: "frustrated", "sleepy", "hungry", "namaste", "handup", "thumbup", "ok", or "shrug".'
+        },
+        durationSec: {
+          type: 'NUMBER',
+          description: 'Optional gesture duration in seconds (default 3.2).'
+        }
+      },
+      required: ['gesture']
+    }
+  },
+  {
     name: 'open_website',
     description:
-      'Open any specific website URL in the user\'s default browser (e.g. "https://github.com", "chatgpt.com", "wikipedia.org"). Do NOT route general web searches to YouTube.',
+      'Open any Chrome web app or website URL in the browser (e.g. "youtube.com", "github", "chatgpt", "canva", "figma", "drive", "maps", "calendar", "meet", "docs", "sheets", "instagram", "linkedin", "spotify", "netflix", "amazon", "flipkart"). Do NOT route general web searches to YouTube.',
     parameters: {
       type: 'OBJECT',
       properties: {
@@ -533,6 +557,7 @@ export class GeminiLiveClient {
     this.cameraTimer = null;
     this.isEncodingCameraFrame = false;
     this.ownerFaceSent = false;
+    this.lastSpeechFrameAt = 0;
   }
 
   emitStatus(status, detail = '') {
@@ -658,6 +683,9 @@ export class GeminiLiveClient {
               'CRITICAL ANTI-REPEAT RULE: Do not repeat the same phrase twice within the same language, and after a toolResponse give one concise confirmation across English, Hindi, and Marathi without repeating earlier turns.',
               'OWNER FACE RECOGNITION & CAMERA: Pranav is an Indian young man wearing dark black square glasses. When camera vision is ON, recognize Pranav when you see him and accurately identify any product or object he holds up in his hand.',
               'EMOJI REACTIONS: Whenever you answer something notable, call react_with_emoji with a rich fitting emoji (e.g. 💡 for ideas/answers, 🔥 for awesome, 💻 for code, 🖼️ for AI images, 🎨 for edits, 🎉 for celebration, ⚠️ for warning, ☕ for breaks, ✅ for success). Whenever you appreciate, praise, thank, or feel proud of Pranav, you MUST call react_with_emoji with emoji "❤️".',
+              'SCREEN READING RULE: You can actively read Pranav\'s laptop screen! Whenever Pranav asks you to read, explain, check, or inspect ANYTHING on his screen (text, errors, code, notifications, websites, chats), ALWAYS call read_screen_content IMMEDIATELY so you read the exact visible text word-for-word, alongside watching the live screen frames.',
+              'CHROME APP ICON EMOJI RULE: Whenever Pranav orders you to open any Chrome/web app or Windows app, call the open tool (open_website / search_in_chrome / open_gmail / play_youtube_video / open_windows_app) AND always show/mention that exact app\'s icon emoji (e.g. Chrome 🌐, Google 🔍, YouTube ▶️, Gmail 📧, WhatsApp 💬, Drive 🗂️, Docs 📄, Sheets 📊, Maps 🗺️, Calendar 📅, Meet 📹, ChatGPT 🤖, Gemini ✨, GitHub 🐙, Canva 🖌️, Figma 🎨, Instagram 📸, LinkedIn 💼, Spotify 🎵, Netflix 🍿, Amazon 🛒, Flipkart 🛍️, VS Code 💻, Calculator 🧮).',
+              'EXPRESSIVE GESTURES: Call perform_avatar_gesture with "frustrated" when showing frustration, "sleepy" when tired or wanting sleep, or "hungry" when wanting more food!',
               'CRITICAL RULE FOR CODE & IMAGES: You CAN generate AI images, edit photos, and write/show real code! Never say you cannot generate images or give code.',
               'SCREENSHOT vs GENERATE IMAGE vs EDIT PHOTO (NEVER CONFUSE THESE):',
               '1) take_screenshot: ONLY captures a screenshot of Pranav\'s current laptop screen/Desktop. NEVER call take_screenshot or modify_desktop_image when Pranav asks you to create, draw, or generate a new picture!',
@@ -1019,6 +1047,11 @@ export class GeminiLiveClient {
 
     this.workletNode.port.onmessage = (event) => {
       if (event.data?.type === 'listening') {
+        const now = Date.now();
+        if (now - this.lastSpeechFrameAt > 1500) {
+          this.lastSpeechFrameAt = now;
+          this.captureAndSendScreenFrame();
+        }
         this.callbacks.onUserListening?.(event.data.rms);
         return;
       }
@@ -1048,8 +1081,8 @@ export class GeminiLiveClient {
     this.screenStream = await navigator.mediaDevices.getDisplayMedia({
       video: {
         frameRate: { ideal: 1, max: 2 },
-        width: { max: 960 },
-        height: { max: 540 }
+        width: { ideal: 1920, max: 1920 },
+        height: { ideal: 1080, max: 1080 }
       },
       audio: false
     });
@@ -1080,10 +1113,10 @@ export class GeminiLiveClient {
 
     this.callbacks.onScreenShareChange?.(true);
 
-    // Light 480px JPEG frames every 4s to keep CPU/GPU fast and non-blocking
+    // Sharp 1280px JPEG frames every 2s so screen text stays readable
     this.screenTimer = window.setInterval(() => {
       this.captureAndSendScreenFrame();
-    }, 4000);
+    }, 2000);
   }
 
   captureAndSendScreenFrame() {
@@ -1105,7 +1138,7 @@ export class GeminiLiveClient {
       return;
     }
 
-    const maxWidth = 480;
+    const maxWidth = 1280;
     const srcW = video.videoWidth;
     const srcH = video.videoHeight;
 
@@ -1148,7 +1181,7 @@ export class GeminiLiveClient {
         reader.readAsDataURL(blob);
       },
       'image/jpeg',
-      0.5
+      0.8
     );
   }
 

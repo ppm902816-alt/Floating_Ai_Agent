@@ -8,6 +8,7 @@ const { spawn } = require('child_process');
 
 let mainWindow = null;
 let localBackendPort = null;
+let allowWindowClose = false;
 
 function createWindow() {
   const primaryDisplay = screen.getPrimaryDisplay();
@@ -53,6 +54,19 @@ function createWindow() {
     mainWindow.loadFile(path.join(__dirname, 'dist', 'index.html'));
   }
 
+  mainWindow.on('close', (event) => {
+    if (!allowWindowClose && mainWindow && !mainWindow.isDestroyed()) {
+      event.preventDefault();
+      mainWindow.webContents.send('request-sleep-shutdown');
+      setTimeout(() => {
+        if (!allowWindowClose && mainWindow && !mainWindow.isDestroyed()) {
+          allowWindowClose = true;
+          mainWindow.close();
+        }
+      }, 3400);
+    }
+  });
+
   mainWindow.on('closed', () => {
     mainWindow = null;
   });
@@ -69,7 +83,7 @@ function configureMediaPermissions() {
     return allowed.includes(permission);
   });
 
-  // Silent screen capture without system picker dialog
+  // Silent screen capture without system picker dialog (prefer primary display)
   session.defaultSession.setDisplayMediaRequestHandler(async (_request, callback) => {
     try {
       const sources = await desktopCapturer.getSources({
@@ -78,7 +92,9 @@ function configureMediaPermissions() {
       });
 
       if (sources.length > 0) {
-        callback({ video: sources[0] });
+        const primaryId = String(screen.getPrimaryDisplay()?.id || '');
+        const primary = sources.find((s) => String(s.display_id || '') === primaryId) || sources[0];
+        callback({ video: primary });
       } else {
         callback({});
       }
@@ -666,12 +682,86 @@ async function executeWindowsTask(name, args = {}) {
     }
 
     case 'open_website': {
-      let url = typeof args.url === 'string' ? args.url.trim() : '';
-      if (!url) {
+      let rawUrl = typeof args.url === 'string' ? args.url.trim() : '';
+      if (!rawUrl) {
         return { ok: false, error: 'Please provide a website URL.' };
       }
-      if (!/^https?:\/\//i.test(url)) {
-        url = `https://${url}`;
+      const chromeUrlAliases = {
+        google: 'https://www.google.com',
+        youtube: 'https://www.youtube.com',
+        'youtube music': 'https://music.youtube.com',
+        gmail: 'https://mail.google.com',
+        drive: 'https://drive.google.com',
+        'google drive': 'https://drive.google.com',
+        docs: 'https://docs.google.com',
+        'google docs': 'https://docs.google.com',
+        sheets: 'https://sheets.google.com',
+        'google sheets': 'https://sheets.google.com',
+        slides: 'https://slides.google.com',
+        'google slides': 'https://slides.google.com',
+        maps: 'https://maps.google.com',
+        'google maps': 'https://maps.google.com',
+        calendar: 'https://calendar.google.com',
+        meet: 'https://meet.google.com',
+        'google meet': 'https://meet.google.com',
+        photos: 'https://photos.google.com',
+        translate: 'https://translate.google.com',
+        gemini: 'https://gemini.google.com',
+        keep: 'https://keep.google.com',
+        classroom: 'https://classroom.google.com',
+        colab: 'https://colab.research.google.com',
+        chatgpt: 'https://chatgpt.com',
+        openai: 'https://chatgpt.com',
+        claude: 'https://claude.ai',
+        perplexity: 'https://www.perplexity.ai',
+        github: 'https://github.com',
+        gitlab: 'https://gitlab.com',
+        stackoverflow: 'https://stackoverflow.com',
+        leetcode: 'https://leetcode.com',
+        codepen: 'https://codepen.io',
+        replit: 'https://replit.com',
+        vercel: 'https://vercel.com',
+        netlify: 'https://app.netlify.com',
+        figma: 'https://www.figma.com',
+        canva: 'https://www.canva.com',
+        notion: 'https://www.notion.so',
+        trello: 'https://trello.com',
+        whatsapp: 'https://web.whatsapp.com',
+        instagram: 'https://www.instagram.com',
+        facebook: 'https://www.facebook.com',
+        twitter: 'https://x.com',
+        x: 'https://x.com',
+        linkedin: 'https://www.linkedin.com',
+        reddit: 'https://www.reddit.com',
+        telegram: 'https://web.telegram.org',
+        discord: 'https://discord.com/app',
+        zoom: 'https://zoom.us',
+        teams: 'https://teams.microsoft.com',
+        slack: 'https://app.slack.com',
+        spotify: 'https://open.spotify.com',
+        netflix: 'https://www.netflix.com',
+        prime: 'https://www.primevideo.com',
+        'prime video': 'https://www.primevideo.com',
+        hotstar: 'https://www.hotstar.com',
+        twitch: 'https://www.twitch.tv',
+        amazon: 'https://www.amazon.in',
+        flipkart: 'https://www.flipkart.com',
+        myntra: 'https://www.myntra.com',
+        swiggy: 'https://www.swiggy.com',
+        zomato: 'https://www.zomato.com',
+        wikipedia: 'https://www.wikipedia.org',
+        pinterest: 'https://www.pinterest.com',
+        quora: 'https://www.quora.com',
+        word: 'https://www.office.com/launch/word',
+        excel: 'https://www.office.com/launch/excel',
+        powerpoint: 'https://www.office.com/launch/powerpoint'
+      };
+      let url = rawUrl;
+      const lowerKey = rawUrl.toLowerCase().replace(/^https?:\/\//i, '').replace(/^www\./i, '').replace(/\/+$/, '');
+      if (chromeUrlAliases[lowerKey]) {
+        url = chromeUrlAliases[lowerKey];
+      } else if (!/^https?:\/\//i.test(url)) {
+        url = url.includes('.') ? `https://${url}` : `https://www.${url}.com`;
       }
       await shell.openExternal(url);
       return {
@@ -734,6 +824,22 @@ async function executeWindowsTask(name, args = {}) {
       return {
         ok: true,
         message: `Opened WhatsApp chat for ${contact}.`
+      };
+    }
+
+    case 'read_screen_content': {
+      const out = await runPowerShellScript('read-screen-ocr.ps1', ['-ExcludePid', String(process.pid)], true);
+      const parsed = JSON.parse(out);
+      const extracted = String(parsed.text || '').trim();
+      const clipped = extracted.length > 4500 ? `${extracted.slice(0, 4500)}\n...(truncated)` : extracted;
+      return {
+        ok: true,
+        activeWindow: parsed.activeWindow || 'Desktop',
+        screenResolution: `${parsed.screenWidth}x${parsed.screenHeight}`,
+        text: clipped || '(No readable text detected on screen)',
+        message: clipped
+          ? `Read screen text from "${parsed.activeWindow || 'screen'}".`
+          : `Checked screen (${parsed.activeWindow || 'Desktop'}), no text lines found.`
       };
     }
 
@@ -986,6 +1092,7 @@ function registerIpcHandlers() {
   });
 
   ipcMain.on('shutdown-app', () => {
+    allowWindowClose = true;
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.close();
     }

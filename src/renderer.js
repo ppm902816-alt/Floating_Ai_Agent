@@ -40,6 +40,7 @@ const imagePreviewCaption = document.getElementById('image-preview-caption');
 const btnClosePreview = document.getElementById('btn-close-preview');
 const btnOpenPreview = document.getElementById('btn-open-preview');
 const codePreviewCard = document.getElementById('code-preview-card');
+const sleepZzzOverlay = document.getElementById('sleep-zzz-overlay');
 const codePreviewTitle = document.getElementById('code-preview-title');
 const codePreviewCode = document.getElementById('code-preview-code');
 const btnCopyCode = document.getElementById('btn-copy-code');
@@ -101,6 +102,7 @@ let countdownLabel = '';
 let lastListeningEmojiAt = 0;
 let thinkingPauseTimer = null;
 let isShuttingDown = false;
+let sleepMoodTimer = null;
 let depthPhase = 'idle'; // 'idle' | 'in' | 'out'
 let depthStartMs = 0;
 let arcReactorMid = null;
@@ -305,15 +307,37 @@ async function executeAppShutdown(farewellNote = '') {
     clearTimeout(thinkingPauseTimer);
     thinkingPauseTimer = null;
   }
-  showReactionEmoji('⚡', 'Shutting down...', 2000);
-  if (farewellNote) {
-    showToast(farewellNote, 1800, true);
+  if (sleepMoodTimer) {
+    clearTimeout(sleepMoodTimer);
+    sleepMoodTimer = null;
   }
-  triggerDepthTransition('out');
+  stopSpeakingGestures();
+  resetAudioPlaybackBuffer();
+  appEl.classList.add('is-sleeping');
+  sleepZzzOverlay?.classList.remove('hidden');
+
+  if (hasRealAvatar && head) {
+    try {
+      head.setMood('sleeping');
+      head.playGesture('sleeping', 4.0, false, 650);
+    } catch {
+      // Ignore pose error during shutdown
+    }
+  }
+
+  showReactionEmoji('😴', 'Goodnight... Zzz', 2600);
+  if (farewellNote) {
+    showToast(farewellNote, 2200, true);
+  }
+
+  window.setTimeout(() => {
+    triggerDepthTransition('out');
+  }, 1350);
+
   window.setTimeout(() => {
     geminiClient.disconnect();
     window.electronAPI?.shutdownApp?.();
-  }, 1150);
+  }, 2350);
 }
 
 function showImagePreview(dataUrl, outputPath, caption = 'Edited ready') {
@@ -1013,17 +1037,21 @@ function attachOwnerGlassesToHead() {
 
   const frameMat = new THREE.MeshStandardMaterial({
     color: 0x050507,
-    roughness: 0.22,
-    metalness: 0.45
+    roughness: 0.20,
+    metalness: 0.48
   });
-  const lensMat = new THREE.MeshBasicMaterial({
-    color: 0x93c5fd,
+  const lensMat = new THREE.MeshPhysicalMaterial({
+    color: 0x05070c,
+    roughness: 0.08,
+    metalness: 0.22,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.08,
     transparent: true,
-    opacity: 0.14,
+    opacity: 0.88,
     side: THREE.DoubleSide
   });
 
-  // Big bold black square glasses frames
+  // Big bold black square sunglasses frames with dark black glass lenses
   const rimSize = eyeDist * 0.78;
   const barT = eyeDist * 0.072;
   const halfSep = eyeDist * 0.56;
@@ -1040,7 +1068,10 @@ function attachOwnerGlassesToHead() {
     leftBar.position.x = -rimSize * 0.5;
     const rightBar = new THREE.Mesh(new THREE.BoxGeometry(barT, rimSize, barT), frameMat);
     rightBar.position.x = rimSize * 0.5;
-    const lens = new THREE.Mesh(new THREE.PlaneGeometry(rimSize - barT * 0.6, rimSize - barT * 0.6), lensMat);
+    const lens = new THREE.Mesh(
+      new THREE.BoxGeometry(rimSize - barT * 0.45, rimSize - barT * 0.45, barT * 0.35),
+      lensMat
+    );
 
     rim.add(topBar, botBar, leftBar, rightBar, lens);
     return rim;
@@ -1131,38 +1162,115 @@ function attachNecklaceToNeck() {
   neck.getWorldPosition(neckWorld);
   const neckLocal = spine2.worldToLocal(neckWorld.clone());
 
-  const necklaceGroup = new THREE.Group();
-  necklaceGroup.name = 'NecklaceChain';
+  const chainGroup = new THREE.Group();
+  chainGroup.name = 'NecklaceChain';
 
   const chainMat = new THREE.MeshStandardMaterial({
-    color: 0xe2e8f0,
-    roughness: 0.22,
-    metalness: 0.92
+    color: 0xf1f5f9,
+    roughness: 0.16,
+    metalness: 0.96
   });
-
-  // Metallic chain hugging the lower neck & resting cleanly on upper collarbone
-  const chainRing = new THREE.Mesh(
-    new THREE.TorusGeometry(0.072, 0.0038, 12, 42),
-    chainMat
-  );
-  chainRing.position.set(neckLocal.x, neckLocal.y - 0.036, neckLocal.z + 0.030);
-  chainRing.rotation.x = Math.PI * 0.5 + 0.40;
-
-  // Minimalist metallic medallion pendant resting at the center chest above t-shirt
-  const pendantMat = new THREE.MeshStandardMaterial({
+  const accentMat = new THREE.MeshStandardMaterial({
     color: 0xfbbf24,
-    roughness: 0.20,
+    roughness: 0.18,
     metalness: 0.94
   });
-  const pendant = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.0095, 0.0095, 0.003, 20),
-    pendantMat
-  );
-  pendant.rotation.x = Math.PI * 0.5 - 0.22;
-  pendant.position.set(neckLocal.x, neckLocal.y - 0.070, neckLocal.z + 0.095);
 
-  necklaceGroup.add(chainRing, pendant);
-  spine2.add(necklaceGroup);
+  // Interlocked metallic Cuban-style chain hugging neck & dipping cleanly onto upper chest
+  const linkCount = 28;
+  const linkGeo = new THREE.TorusGeometry(0.0052, 0.0018, 8, 16);
+  const rx = 0.068;
+  const rz = 0.066;
+
+  for (let i = 0; i < linkCount; i += 1) {
+    const theta = (i / linkCount) * Math.PI * 2;
+    const frontFactor = Math.max(0, Math.sin(theta));
+    const lx = neckLocal.x + Math.cos(theta) * rx;
+    const lz = neckLocal.z + 0.022 + Math.sin(theta) * rz + frontFactor * 0.012;
+    const ly = neckLocal.y - 0.024 - frontFactor * 0.036;
+
+    const link = new THREE.Mesh(linkGeo, i % 2 === 0 ? chainMat : accentMat);
+    link.position.set(lx, ly, lz);
+    link.rotation.y = -theta + Math.PI * 0.5;
+    link.rotation.x = i % 2 === 0 ? 0.38 : -0.38;
+    chainGroup.add(link);
+  }
+
+  // Front chain pendant clasp sitting cleanly outside the white t-shirt collar
+  const pendant = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.0085, 0.0085, 0.0032, 20),
+    accentMat
+  );
+  pendant.rotation.x = Math.PI * 0.5 - 0.25;
+  pendant.position.set(neckLocal.x, neckLocal.y - 0.068, neckLocal.z + 0.104);
+
+  chainGroup.add(pendant);
+  spine2.add(chainGroup);
+}
+
+function registerCustomGestures() {
+  if (!head?.gestureTemplates || !head?.animMoods) return;
+
+  head.gestureTemplates.frustrated = {
+    'Neck.rotation': { x: 0.08, y: [-0.22, 0.22, 1, 2], z: [-0.12, 0.12, 1, 2] },
+    'Head.rotation': { x: 0.10, y: [-0.28, 0.28, 1, 2], z: [-0.14, 0.14, 1, 2] },
+    'LeftShoulder.rotation': { x: 1.55, y: 0.12, z: -1.48 },
+    'LeftArm.rotation': { x: 1.25, y: 0.45, z: [0.65, 0.85, 1, 2] },
+    'LeftForeArm.rotation': { x: -0.35, y: 0.15, z: [1.75, 2.05, 1, 2] },
+    'LeftHand.rotation': { x: -0.3, y: -0.35, z: 0.1 },
+    'RightShoulder.rotation': { x: 1.55, y: -0.12, z: 1.48 },
+    'RightArm.rotation': { x: 1.25, y: -0.45, z: [-0.85, -0.65, 1, 2] },
+    'RightForeArm.rotation': { x: -0.35, y: -0.15, z: [-2.05, -1.75, 1, 2] },
+    'RightHand.rotation': { x: -0.3, y: 0.35, z: -0.1 }
+  };
+
+  head.gestureTemplates.sleepy = {
+    'Neck.rotation': { x: 0.22, y: [-0.06, 0.06, 1, 2], z: [0.10, 0.18, 1, 2] },
+    'Head.rotation': { x: [0.24, 0.38, 1, 2], y: [-0.08, 0.08, 1, 2], z: [0.16, 0.28, 1, 2] },
+    'LeftShoulder.rotation': { x: 1.72, y: -0.05, z: -1.78 },
+    'RightShoulder.rotation': { x: 1.58, y: 0.12, z: 1.62 },
+    'RightArm.rotation': { x: 1.22, y: -0.32, z: -0.68 },
+    'RightForeArm.rotation': { x: -0.45, y: -0.25, z: [-1.72, -1.92, 1, 2] },
+    'RightHand.rotation': { x: -0.25, y: 0.22, z: 0.15 }
+  };
+
+  head.gestureTemplates.hungry = {
+    'Neck.rotation': { x: 0.06, y: [-0.12, 0.12, 1, 2], z: -0.05 },
+    'Head.rotation': { x: [-0.06, 0.10, 1, 2], y: [-0.14, 0.14, 1, 2], z: -0.08 },
+    'LeftShoulder.rotation': { x: 1.68, y: 0.05, z: -1.62 },
+    'LeftArm.rotation': { x: 0.85, y: 0.42, z: 0.55 },
+    'LeftForeArm.rotation': { x: -0.25, y: 0.35, z: [1.35, 1.65, 1, 2] },
+    'LeftHand.rotation': { x: 0.18, y: 0.25, z: [-0.18, 0.18, 1, 2] },
+    'RightShoulder.rotation': { x: 1.56, y: 0.14, z: 1.56 },
+    'RightArm.rotation': { x: 1.28, y: -0.35, z: -0.65 },
+    'RightForeArm.rotation': { x: -0.52, y: -0.22, z: [-1.62, -1.96, 1, 2] },
+    'RightHand.rotation': { x: -0.45, y: 0.15, z: -0.1 }
+  };
+
+  head.gestureTemplates.sleeping = {
+    'Spine2.rotation': { x: 0.10, y: 0, z: 0.05 },
+    'Neck.rotation': { x: 0.24, y: 0.06, z: 0.20 },
+    'Head.rotation': { x: 0.30, y: -0.08, z: 0.36 },
+    'LeftShoulder.rotation': { x: 1.74, y: -0.06, z: -1.82 },
+    'RightShoulder.rotation': { x: 1.74, y: 0.06, z: 1.82 }
+  };
+
+  const baseNeutral = head.animMoods.neutral;
+  head.animMoods.sleepy = {
+    baseline: { eyeBlinkLeft: 0.72, eyeBlinkRight: 0.72, eyesLookDown: 0.45, browInnerUp: 0.3, mouthOpen: 0.16 },
+    speech: { deltaRate: -0.25, deltaPitch: -0.15, deltaVolume: 0 },
+    anims: baseNeutral?.anims || []
+  };
+  head.animMoods.hungry = {
+    baseline: { browInnerUp: 0.58, mouthOpen: 0.24, mouthSmile: 0.36, eyesLookDown: 0.15 },
+    speech: { deltaRate: 0.05, deltaPitch: 0.05, deltaVolume: 0 },
+    anims: baseNeutral?.anims || []
+  };
+  head.animMoods.sleeping = {
+    baseline: { eyeBlinkLeft: 1.0, eyeBlinkRight: 1.0, eyesClosed: 1.0, mouthSmile: 0.12 },
+    speech: { deltaRate: -0.3, deltaPitch: -0.2, deltaVolume: 0 },
+    anims: baseNeutral?.anims ? [baseNeutral.anims[0]] : []
+  };
 }
 
 async function initAvatar() {
@@ -1283,6 +1391,7 @@ async function initAvatar() {
         lipsyncLang: 'en'
       });
       hasRealAvatar = true;
+      registerCustomGestures();
       createArcReactorBackdrop();
       fallbackBanner.classList.add('hidden');
       head.start();
@@ -1316,7 +1425,8 @@ async function initAvatar() {
         }
       });
       hasRealAvatar = true;
-      // Match owner Pranav's appearance: black hair, warm Indian complexion, black open jacket + white t-shirt, big round glasses
+      registerCustomGestures();
+      // Match owner Pranav's appearance: black hair, warm Indian complexion, black open jacket + white t-shirt, big black sunglasses & chain
       head.armature?.traverse((obj) => {
         if (!obj.isMesh || !obj.material) return;
         const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
@@ -1592,10 +1702,134 @@ function flushPrebuffer() {
 function triggerHandGesture(name, durSec = 2.6, mirror = false) {
   if (!hasRealAvatar || !head?.armature) return;
   try {
-    head.playGesture(name, durSec, mirror, 650);
+    if (name === 'frustrated' || name === 'sleepy' || name === 'hungry' || name === 'sleeping') {
+      if (sleepMoodTimer) {
+        clearTimeout(sleepMoodTimer);
+        sleepMoodTimer = null;
+      }
+      const moodMap = {
+        frustrated: 'angry',
+        sleepy: 'sleepy',
+        hungry: 'hungry',
+        sleeping: 'sleeping'
+      };
+      const emojiMap = {
+        frustrated: { emoji: '😤', label: 'Frustrated!' },
+        sleepy: { emoji: '😴', label: 'Need Sleep...' },
+        hungry: { emoji: '🍔', label: 'Want More Food!' },
+        sleeping: { emoji: '😴', label: 'Sleeping... Zzz' }
+      };
+      head.setMood(moodMap[name]);
+      const fx = emojiMap[name];
+      if (fx) {
+        showReactionEmoji(fx.emoji, fx.label, Math.max(2200, Math.round(durSec * 1000)));
+      }
+      if (!isShuttingDown && name !== 'sleeping') {
+        sleepMoodTimer = window.setTimeout(() => {
+          sleepMoodTimer = null;
+          if (!isShuttingDown) {
+            try {
+              head.setMood('happy');
+            } catch {
+              // Ignore mood reset error
+            }
+          }
+        }, Math.round(durSec * 1000));
+      }
+    }
+    head.playGesture(name, durSec, mirror, 600);
   } catch (err) {
     console.warn('[Renderer] Gesture error:', err);
   }
+}
+
+const APP_ICON_ENTRIES = [
+  { match: ['youtube music', 'yt music', 'music.youtube'], emoji: '🎧', label: 'YouTube Music' },
+  { match: ['youtube', 'youtu.be'], emoji: '▶️', label: 'YouTube' },
+  { match: ['gmail', 'mail.google'], emoji: '📧', label: 'Gmail' },
+  { match: ['google drive', 'drive.google', 'drive'], emoji: '🗂️', label: 'Google Drive' },
+  { match: ['google docs', 'docs.google', 'docs'], emoji: '📄', label: 'Google Docs' },
+  { match: ['google sheets', 'sheets.google', 'sheets'], emoji: '📊', label: 'Google Sheets' },
+  { match: ['google slides', 'slides.google', 'slides'], emoji: '📽️', label: 'Google Slides' },
+  { match: ['google maps', 'maps.google', 'maps'], emoji: '🗺️', label: 'Google Maps' },
+  { match: ['google calendar', 'calendar.google', 'calendar'], emoji: '📅', label: 'Google Calendar' },
+  { match: ['google meet', 'meet.google', 'meet'], emoji: '📹', label: 'Google Meet' },
+  { match: ['google photos', 'photos.google', 'photos'], emoji: '🖼️', label: 'Google Photos' },
+  { match: ['translate.google', 'translate'], emoji: '🌍', label: 'Google Translate' },
+  { match: ['gemini.google', 'gemini'], emoji: '✨', label: 'Gemini' },
+  { match: ['classroom.google', 'classroom'], emoji: '🎓', label: 'Classroom' },
+  { match: ['keep.google', 'keep'], emoji: '📝', label: 'Google Keep' },
+  { match: ['colab', 'jupyter'], emoji: '📓', label: 'Google Colab' },
+  { match: ['chatgpt', 'openai'], emoji: '🤖', label: 'ChatGPT' },
+  { match: ['claude.ai', 'claude'], emoji: '🧠', label: 'Claude' },
+  { match: ['perplexity'], emoji: '🔎', label: 'Perplexity' },
+  { match: ['github'], emoji: '🐙', label: 'GitHub' },
+  { match: ['gitlab'], emoji: '🦊', label: 'GitLab' },
+  { match: ['stackoverflow'], emoji: '📚', label: 'Stack Overflow' },
+  { match: ['leetcode'], emoji: '⚡', label: 'LeetCode' },
+  { match: ['codepen'], emoji: '🖋️', label: 'CodePen' },
+  { match: ['replit'], emoji: '🌀', label: 'Replit' },
+  { match: ['vercel'], emoji: '▲', label: 'Vercel' },
+  { match: ['netlify'], emoji: '💠', label: 'Netlify' },
+  { match: ['figma'], emoji: '🎨', label: 'Figma' },
+  { match: ['canva'], emoji: '🖌️', label: 'Canva' },
+  { match: ['notion'], emoji: '📓', label: 'Notion' },
+  { match: ['trello'], emoji: '📋', label: 'Trello' },
+  { match: ['jira'], emoji: '🧩', label: 'Jira' },
+  { match: ['whatsapp'], emoji: '💬', label: 'WhatsApp' },
+  { match: ['instagram'], emoji: '📸', label: 'Instagram' },
+  { match: ['facebook'], emoji: '📘', label: 'Facebook' },
+  { match: ['twitter', 'x.com'], emoji: '🐦', label: 'X / Twitter' },
+  { match: ['linkedin'], emoji: '💼', label: 'LinkedIn' },
+  { match: ['reddit'], emoji: '👽', label: 'Reddit' },
+  { match: ['snapchat'], emoji: '👻', label: 'Snapchat' },
+  { match: ['telegram'], emoji: '✈️', label: 'Telegram' },
+  { match: ['discord'], emoji: '👾', label: 'Discord' },
+  { match: ['zoom'], emoji: '🎥', label: 'Zoom' },
+  { match: ['teams'], emoji: '👥', label: 'Teams' },
+  { match: ['slack'], emoji: '🏷️', label: 'Slack' },
+  { match: ['spotify'], emoji: '🎵', label: 'Spotify' },
+  { match: ['netflix'], emoji: '🍿', label: 'Netflix' },
+  { match: ['primevideo', 'prime video'], emoji: '🎞️', label: 'Prime Video' },
+  { match: ['hotstar', 'disney'], emoji: '⭐', label: 'Hotstar' },
+  { match: ['twitch'], emoji: '🟣', label: 'Twitch' },
+  { match: ['amazon'], emoji: '🛒', label: 'Amazon' },
+  { match: ['flipkart'], emoji: '🛍️', label: 'Flipkart' },
+  { match: ['myntra'], emoji: '👕', label: 'Myntra' },
+  { match: ['swiggy'], emoji: '🍔', label: 'Swiggy' },
+  { match: ['zomato'], emoji: '🍕', label: 'Zomato' },
+  { match: ['wikipedia'], emoji: '📖', label: 'Wikipedia' },
+  { match: ['pinterest'], emoji: '📌', label: 'Pinterest' },
+  { match: ['quora'], emoji: '❓', label: 'Quora' },
+  { match: ['paytm', 'gpay', 'phonepe'], emoji: '💳', label: 'Payments' },
+  { match: ['vscode', 'vs code', 'code'], emoji: '💻', label: 'VS Code' },
+  { match: ['chrome', 'google.com', 'google'], emoji: '🌐', label: 'Chrome' },
+  { match: ['edge', 'msedge'], emoji: '🌀', label: 'Edge' },
+  { match: ['calculator', 'calc'], emoji: '🧮', label: 'Calculator' },
+  { match: ['notepad'], emoji: '🗒️', label: 'Notepad' },
+  { match: ['paint'], emoji: '🎨', label: 'Paint' },
+  { match: ['explorer', 'files', 'folder'], emoji: '📁', label: 'Files' },
+  { match: ['settings'], emoji: '⚙️', label: 'Settings' },
+  { match: ['terminal', 'cmd', 'powershell'], emoji: '⌨️', label: 'Terminal' },
+  { match: ['vlc'], emoji: '🟠', label: 'VLC' }
+];
+
+function resolveAppIconEmoji(callName, args = {}, result = {}) {
+  if (callName === 'open_gmail') return { emoji: '📧', label: 'Gmail' };
+  if (callName === 'open_whatsapp_chat') return { emoji: '💬', label: 'WhatsApp' };
+  if (callName === 'play_youtube_video') return { emoji: '▶️', label: 'YouTube' };
+  if (callName === 'read_screen_content') return { emoji: '👁️', label: 'Reading Screen' };
+
+  const haystack = `${args?.url || ''} ${args?.query || ''} ${args?.app || ''} ${result?.opened || ''} ${result?.message || ''}`.toLowerCase();
+  for (const entry of APP_ICON_ENTRIES) {
+    if (entry.match.some((kw) => haystack.includes(kw))) {
+      return { emoji: entry.emoji, label: entry.label };
+    }
+  }
+  if (callName === 'search_in_chrome') return { emoji: '🌐', label: 'Chrome Search' };
+  if (callName === 'open_website') return { emoji: '🌐', label: 'Browser' };
+  if (callName === 'open_windows_app') return { emoji: '🚀', label: args?.app || 'App' };
+  return null;
 }
 
 function startSpeakingGestures() {
@@ -1768,9 +2002,16 @@ const geminiClient = new GeminiLiveClient({
     }
   },
   onToolCall: async (call) => {
+    if (call.name === 'perform_avatar_gesture') {
+      const gesture = String(call.args?.gesture || 'handup').trim().toLowerCase();
+      const durSec = Number(call.args?.durationSec) || 3.2;
+      triggerHandGesture(gesture, durSec, false);
+      return { ok: true, gesture, message: `Performed ${gesture} gesture.` };
+    }
+
     if (call.name === 'shutdown_assistant') {
       executeAppShutdown(call.args?.reason || 'Goodbye Pranav!');
-      return { ok: true, shuttingDown: true, message: 'Shutting down Ganpat cleanly now.' };
+      return { ok: true, shuttingDown: true, message: 'Ganpat is going to sleep and closing cleanly.' };
     }
 
     if (call.name === 'show_code_snippet') {
@@ -1939,11 +2180,16 @@ const geminiClient = new GeminiLiveClient({
     const result = await window.electronAPI.runWindowsTask(call.name, call.args);
     if (result?.ok) {
       triggerGlossyRocketFx(true, 2600);
-      triggerHandGesture('thumbup', 2.0, false);
-      if (call.name === 'take_screenshot') showReactionEmoji('📸', 'Captured', 2800);
-      else if (call.name === 'open_gmail') showReactionEmoji('📧', 'Gmail', 2600);
-      else if (call.name === 'open_whatsapp_chat') showReactionEmoji('💬', 'WhatsApp', 2600);
-      else if (call.name === 'play_youtube_video') showReactionEmoji('🎬', 'Playing', 2600);
+      if (call.name !== 'read_screen_content') {
+        triggerHandGesture('thumbup', 2.0, false);
+      }
+      const appIcon = resolveAppIconEmoji(call.name, call.args, result);
+      if (appIcon) {
+        turnHadExplicitEmoji = true;
+        showReactionEmoji(appIcon.emoji, appIcon.label, 3400);
+        result.appEmoji = appIcon.emoji;
+        result.appLabel = appIcon.label;
+      } else if (call.name === 'take_screenshot') showReactionEmoji('📸', 'Captured', 2800);
       else if (call.name === 'list_or_find_files' || call.name === 'open_file_or_folder') {
         showReactionEmoji('🔍', 'Found!', 2600);
       } else if (call.name === 'read_or_copy_clipboard') {
@@ -1951,7 +2197,7 @@ const geminiClient = new GeminiLiveClient({
       }
 
       if (result.message) {
-        showToast(result.message, 3200, true);
+        showToast(appIcon ? `${appIcon.emoji} ${result.message}` : result.message, 3200, true);
       }
     } else if (result?.error) {
       showToast(result.error, 4000, false);
@@ -2334,6 +2580,10 @@ function registerEventListeners() {
     triggerShortcutMute();
   });
 
+  const unsubscribeSleepShutdown = window.electronAPI?.onRequestSleepShutdown?.(() => {
+    executeAppShutdown('Goodnight Pranav!');
+  });
+
   const handleShortcutKeydown = (event) => {
     const key = (event.key || '').toLowerCase();
     const hasModifier = event.ctrlKey || event.metaKey;
@@ -2542,6 +2792,7 @@ function registerEventListeners() {
 
   window.addEventListener('beforeunload', () => {
     unsubscribeMicShortcut?.();
+    unsubscribeSleepShutdown?.();
     window.removeEventListener('keydown', handleShortcutKeydown);
     flushPendingMemoryTurns();
     stopSpeakingGestures();
