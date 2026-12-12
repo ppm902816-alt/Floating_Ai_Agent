@@ -719,32 +719,32 @@ function applyBlackHairToHeadMaterial(mat) {
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
-        '#include <common>\nvarying vec3 vHeadRestPos;'
+        '#include <common>\nvarying vec2 vJarvisHeadUv;'
       )
       .replace(
         '#include <begin_vertex>',
-        '#include <begin_vertex>\nvHeadRestPos = position;'
+        '#include <begin_vertex>\nvJarvisHeadUv = uv;'
       );
 
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <common>',
-        '#include <common>\nvarying vec3 vHeadRestPos;'
+        '#include <common>\nvarying vec2 vJarvisHeadUv;'
       )
       .replace(
         '#include <map_fragment>',
         `#include <map_fragment>
-        // Turn hair and eyebrows sleek jet-black while preserving natural Indian skin tone
-        float texLuma = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
-        bool isCrownHair = vHeadRestPos.y > 1.734;
-        bool isBackHair = (vHeadRestPos.y > 1.645) && (vHeadRestPos.z < -0.022);
-        bool isDarkBrowOrSideHair = (vHeadRestPos.y > 1.675) && (texLuma < 0.34);
-        if (isCrownHair || isBackHair || isDarkBrowOrSideHair) {
-          diffuseColor.rgb *= 0.13;
+        // Keep the central face (eyes, forehead, nose, cheeks, mouth) 100% untouched;
+        // darken only scalp hair in the outer crown/side UV zone cleanly to jet black.
+        bool inFaceCenter = (vJarvisHeadUv.x > 0.34) && (vJarvisHeadUv.x < 0.66) && (vJarvisHeadUv.y > 0.13) && (vJarvisHeadUv.y < 0.72);
+        bool inHairZone = !inFaceCenter && ((vJarvisHeadUv.y < 0.22) || (vJarvisHeadUv.x < 0.34 && vJarvisHeadUv.y < 0.64) || (vJarvisHeadUv.x > 0.66 && vJarvisHeadUv.y < 0.64));
+        if (inHairZone) {
+          float hairMask = smoothstep(0.26, 0.16, diffuseColor.r);
+          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 0.14, hairMask);
         }`
       );
   };
-  mat.customProgramCacheKey = () => 'jarvis-black-hair-v1';
+  mat.customProgramCacheKey = () => 'jarvis-black-hair-uv-v2';
   mat.needsUpdate = true;
 }
 
@@ -768,7 +768,7 @@ function attachOwnerGlassesToHead() {
 
   const glasses = new THREE.Group();
   glasses.name = 'OwnerGlasses';
-  glasses.position.set(mid.x, mid.y - eyeDist * 0.02, mid.z + eyeDist * 0.49);
+  glasses.position.set(mid.x, mid.y - eyeDist * 0.015, mid.z + eyeDist * 0.54);
 
   const frameMat = new THREE.MeshStandardMaterial({
     color: 0x0b0f17,
@@ -778,14 +778,14 @@ function attachOwnerGlassesToHead() {
   const lensMat = new THREE.MeshBasicMaterial({
     color: 0x93c5fd,
     transparent: true,
-    opacity: 0.16,
+    opacity: 0.15,
     side: THREE.DoubleSide
   });
 
-  // Large circular frames (noticeably bigger round glasses)
-  const radius = eyeDist * 0.42;
-  const tubeRadius = eyeDist * 0.030;
-  const halfSep = eyeDist * 0.56;
+  // Large circular frames seated cleanly in front of the eyes without touching the cheeks
+  const radius = eyeDist * 0.39;
+  const tubeRadius = eyeDist * 0.028;
+  const halfSep = eyeDist * 0.54;
 
   const makeRoundRim = (cx) => {
     const rim = new THREE.Group();
@@ -1258,14 +1258,14 @@ const geminiClient = new GeminiLiveClient({
       isConnected = true;
       if (detail !== 'resumed' && !hasGreetedThisLaunch) {
         hasGreetedThisLaunch = true;
-        // Indian Namaste greeting + Marathi welcome whenever Jarvis opens
-        triggerHandGesture('namaste', 2.6, false);
-        showReactionEmoji('🙏', 'Namaste Sir', 3400);
-        triggerGlossyRocketFx(true, 2600);
+        // Friendly greeting whenever Jarvis opens
+        triggerHandGesture('handup', 2.4, false);
+        showReactionEmoji('👋', 'Hello Pranav', 3200);
+        triggerGlossyRocketFx(true, 2400);
         window.setTimeout(() => {
           if (isConnected) {
             geminiClient.sendText(
-              '[STARTUP GREETING]: Greet Pranav sir immediately on opening by saying ONLY this exact welcome sentence once warmly: "Namaste Pranav sir. मी तुमची काय मदत करू शकतो?"'
+              '[STARTUP GREETING]: Greet Pranav immediately on opening by saying ONLY this exact sentence once warmly: "Hello Pranav, How are you?"'
             );
           }
         }, 260);
