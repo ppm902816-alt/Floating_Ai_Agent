@@ -576,7 +576,7 @@ export class GeminiLiveClient {
    * Connect to Gemini Live WebSocket and start microphone + screen streaming.
    * @param {string} apiKey
    */
-  async connect(apiKey) {
+  async connect(apiKey, options = {}) {
     const trimmedKey = (apiKey || '').trim();
     if (!trimmedKey) {
       throw new Error('Please enter a valid Gemini API key first.');
@@ -591,6 +591,7 @@ export class GeminiLiveClient {
     this.resumptionHandle = null;
     this.reconnectAttempts = 0;
     this.useLowLatencyTuning = true;
+    this.memorySummary = typeof options.memorySummary === 'string' ? options.memorySummary : '';
     this.apiKey = trimmedKey;
     this.isConnecting = true;
     this.setupComplete = false;
@@ -679,8 +680,11 @@ export class GeminiLiveClient {
               '- Call control_media for play/pause, next/previous track, volume up/down, or mute.',
               '- Call read_or_copy_clipboard to read text Pranav copied or copy text into his clipboard.',
               '- Call set_timer_reminder to start a live countdown timer or reminder on the HUD.',
-              '- Call get_system_info for local time, screen size, or system memory.'
-            ].join(' ')
+              '- Call get_system_info for local time, screen size, or system memory.',
+              this.memorySummary
+                ? `PREVIOUS CHAT MEMORY (earlier conversations with Pranav before reopening — use naturally if relevant or asked):\n${this.memorySummary}`
+                : ''
+            ].filter(Boolean).join(' ')
           }
         ]
       },
@@ -877,6 +881,10 @@ export class GeminiLiveClient {
     if (serverContent.interrupted === true) {
       this.callbacks.onInterrupt?.();
       return;
+    }
+
+    if (serverContent.inputTranscription?.text) {
+      this.callbacks.onUserTranscript?.(serverContent.inputTranscription.text);
     }
 
     if (serverContent.outputTranscription?.text) {

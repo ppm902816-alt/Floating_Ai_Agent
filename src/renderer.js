@@ -5,6 +5,7 @@ import { GeminiLiveClient } from './gemini-live.js';
 const API_KEY_STORAGE_KEY = 'gemini_live_api_key';
 const HIDE_MODEL_STORAGE_KEY = 'ganpat_hide_model';
 const RGB_GLOW_STORAGE_KEY = 'ganpat_rgb_glow';
+const CHAT_MEMORY_STORAGE_KEY = 'ganpat_chat_memory_v1';
 
 const appEl = document.getElementById('app');
 const avatarContainer = document.getElementById('avatar-container');
@@ -59,6 +60,7 @@ const apiForm = document.getElementById('api-form');
 const apiKeyInput = document.getElementById('api-key-input');
 const chkHideModel = document.getElementById('chk-hide-model');
 const chkRgbGlow = document.getElementById('chk-rgb-glow');
+const btnClearMemory = document.getElementById('btn-clear-memory');
 const btnModalShutdown = document.getElementById('btn-modal-shutdown');
 const btnCloseModal = document.getElementById('btn-close-modal');
 const btnClearKey = document.getElementById('btn-clear-key');
@@ -112,6 +114,7 @@ let glossyTimer = null;
 let rocketTimer = null;
 let previewTimer = null;
 let lastEditedImagePath = '';
+let userSpeechBuffer = '';
 let turnTranscriptBuffer = '';
 let turnHadExplicitEmoji = false;
 let speakingGestureTimer = null;
@@ -152,6 +155,66 @@ let hoverRafId = null;
 let pendingHoverX = 0;
 let pendingHoverY = 0;
 
+function loadChatMemory() {
+  try {
+    const raw = localStorage.getItem(CHAT_MEMORY_STORAGE_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function appendChatMemory(role, rawText) {
+  const clean = String(rawText || '').replace(/\s+/g, ' ').trim();
+  if (!clean) return;
+  if (clean.startsWith('[STARTUP GREETING]') || clean.startsWith('[TIMER DONE]')) return;
+  if (clean.includes('Hello Pranav, I am Ganpat, how I can help you?')) return;
+
+  const list = loadChatMemory();
+  const prev = list[list.length - 1];
+  if (prev && prev.role === role && prev.text === clean) return;
+
+  list.push({ role, text: clean.slice(0, 320), ts: Date.now() });
+
+  // Keep up to 24 recent turns and cap total serialized memory cleanly
+  while (list.length > 24) {
+    list.shift();
+  }
+  try {
+    localStorage.setItem(CHAT_MEMORY_STORAGE_KEY, JSON.stringify(list));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function flushPendingMemoryTurns() {
+  if (userSpeechBuffer.trim()) {
+    appendChatMemory('user', userSpeechBuffer);
+    userSpeechBuffer = '';
+  }
+  if (turnTranscriptBuffer.trim()) {
+    appendChatMemory('assistant', turnTranscriptBuffer);
+  }
+}
+
+function formatChatMemoryForPrompt() {
+  const list = loadChatMemory();
+  if (list.length === 0) return '';
+  const lines = [];
+  let totalChars = 0;
+  // Walk newest backward so most recent context always fits under ~2600 chars
+  for (let i = list.length - 1; i >= 0; i -= 1) {
+    const entry = list[i];
+    const speaker = entry.role === 'user' ? 'Pranav' : 'Ganpat';
+    const line = `- ${speaker}: ${entry.text}`;
+    if (totalChars + line.length > 2600) break;
+    lines.unshift(line);
+    totalChars += line.length + 1;
+  }
+  return lines.join('\n');
+}
+
 function showCodePreview(title, language, code) {
   if (!codePreviewCard || !codePreviewCode || !code) return;
   const langTag = language ? ` (${language})` : '';
@@ -183,6 +246,7 @@ function triggerDepthTransition(direction = 'in') {
 async function executeAppShutdown(farewellNote = '') {
   if (isShuttingDown) return;
   isShuttingDown = true;
+  flushPendingMemoryTurns();
   if (thinkingPauseTimer) {
     clearTimeout(thinkingPauseTimer);
     thinkingPauseTimer = null;
@@ -1564,6 +1628,7 @@ const geminiClient = new GeminiLiveClient({
     pushAudioAndVisemes(float32Samples, sampleRate);
   },
   onInterrupt: () => {
+    flushPendingMemoryTurns();
     utteranceClockMs = 0;
     speechPeakRms = 0.08;
     fallbackSpeechEnergy = 0;
@@ -1596,7 +1661,14 @@ const geminiClient = new GeminiLiveClient({
       }
     }, 450);
   },
+  onUserTranscript: (chunkText) => {
+    userSpeechBuffer += ` ${chunkText}`;
+  },
   onTranscript: (chunkText) => {
+    if (userSpeechBuffer.trim()) {
+      appendChatMemory('user', userSpeechBuffer);
+      userSpeechBuffer = '';
+    }
     turnTranscriptBuffer += ` ${chunkText}`;
     if (!turnHadExplicitEmoji) {
       const match = detectContextualEmojiFromTranscript(turnTranscriptBuffer);
@@ -1606,6 +1678,7 @@ const geminiClient = new GeminiLiveClient({
     }
   },
   onTurnComplete: () => {
+    flushPendingMemoryTurns();
     turnTranscriptBuffer = '';
     turnHadExplicitEmoji = false;
     flushPrebuffer();
@@ -1886,7 +1959,9 @@ async function handleConnectToggle() {
       );
     }
 
-    await geminiClient.connect(savedKey);
+    await geminiClient.connect(savedKey, {
+      memorySummary: formatChatMemoryForPrompt()
+    });
   } catch (err) {
     resetAudioPlaybackBuffer();
     geminiClient.setAvatarSpeaking(false);
@@ -1980,6 +2055,7 @@ async function handleChatSubmit(event) {
 
   const sent = geminiClient.sendText(text);
   if (sent) {
+    appendChatMemory('user', text);
     chatInput.value = '';
     showThinkingEmoji(5000);
   } else {
@@ -2284,7 +2360,15 @@ function registerEventListeners() {
     showToast('Saved API key cleared.', 2500);
   });
 
+  btnClearMemory?.addEventListener('click', () => {
+    localStorage.removeItem(CHAT_MEMORY_STORAGE_KEY);
+    userSpeechBuffer = '';
+    turnTranscriptBuffer = '';
+    showToast('Saved chat memory cleared.', 2500, true);
+  });
+
   window.addEventListener('beforeunload', () => {
+    flushPendingMemoryTurns();
     stopSpeakingGestures();
     if (hoverRafId !== null) {
       cancelAnimationFrame(hoverRafId);
