@@ -1779,14 +1779,15 @@ const geminiClient = new GeminiLiveClient({
     }
 
     if (call.name === 'modify_desktop_image') {
+      showThinkingEmoji(8000);
       try {
         const apiKey = geminiClient.getApiKey() || (localStorage.getItem(API_KEY_STORAGE_KEY) || '').trim();
         const backendUrl = window.electronAPI?.getBackendUrl ? await window.electronAPI.getBackendUrl() : '';
 
-        // 1. Capture the open foreground window (or targeted desktop photo)
+        // 1. Directly screenshot the image/window Pranav is viewing (or named target file)
         const captured = await window.electronAPI.runWindowsTask('capture_open_window', {
           targetName: call.args?.targetName,
-          fromScreen: call.args?.fromScreen
+          fromScreen: call.args?.targetName ? call.args?.fromScreen : true
         });
         if (!captured?.ok) {
           return { ok: false, error: captured?.error || 'Could not capture open window.' };

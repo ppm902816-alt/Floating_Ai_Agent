@@ -860,13 +860,30 @@ async function executeWindowsTask(name, args = {}) {
 
     case 'capture_open_window': {
       const psArgs = ['-CaptureOnly', '-ExcludePid', String(process.pid)];
-      if (args.fromScreen === true && !args.targetName) {
+      if (args.fromScreen !== false && !args.targetName) {
         psArgs.push('-FromScreen');
       }
       if (typeof args.targetName === 'string' && args.targetName.trim()) {
         psArgs.push('-TargetName', args.targetName.trim());
       }
-      const out = await runPowerShellScript('modify-image.ps1', psArgs, true);
+
+      // Briefly fade Ganpat to 0 opacity for ~40ms so Ganpat does not cover the image on screen
+      let restoredOpacity = false;
+      if (mainWindow && !mainWindow.isDestroyed() && psArgs.includes('-FromScreen')) {
+        mainWindow.setOpacity(0);
+        restoredOpacity = true;
+        await new Promise((r) => setTimeout(r, 45));
+      }
+
+      let out = '';
+      try {
+        out = await runPowerShellScript('modify-image.ps1', psArgs, true);
+      } finally {
+        if (restoredOpacity && mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.setOpacity(1);
+        }
+      }
+
       const cap = JSON.parse(out);
       const buf = fs.readFileSync(cap.inputPath);
       return {
@@ -1279,6 +1296,44 @@ async function processGenerateAiImage(payload = {}) {
   };
 }
 
+async function describeImageForAiEdit(inputBase64, mimeType, editPrompt, apiKey) {
+  if (!apiKey || !inputBase64 || !editPrompt) return null;
+  const models = ['gemini-2.5-flash', 'gemini-2.0-flash'];
+
+  for (const model of models) {
+    try {
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
+      const res = await postJsonHttps(
+        url,
+        {
+          contents: [
+            {
+              role: 'user',
+              parts: [
+                {
+                  inlineData: {
+                    mimeType: mimeType || 'image/png',
+                    data: inputBase64
+                  }
+                },
+                {
+                  text: `Look at the main image visible in this screenshot (ignore any desktop icons/taskbar). Write ONE concise descriptive image-generation prompt (under 45 words) preserving the main subject, pose, composition, and colors, while applying this exact edit: "${editPrompt}". Output ONLY the final prompt text.`
+                }
+              ]
+            }
+          ]
+        },
+        6000
+      );
+      const text = res?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
+      if (text) return text.replace(/^["']|["']$/g, '');
+    } catch (err) {
+      console.warn(`[Backend] Vision prompt (${model}) failed:`, err.message);
+    }
+  }
+  return null;
+}
+
 async function processImageWithLocalBackend(payload = {}) {
   const args = payload || {};
   const desktopDir = dedupeExistingDirs([
@@ -1290,16 +1345,32 @@ async function processImageWithLocalBackend(payload = {}) {
   let inputBase64 = typeof args.imageBase64 === 'string' ? args.imageBase64 : '';
   let mimeType = typeof args.mimeType === 'string' ? args.mimeType : 'image/png';
 
-  // Step 1: Locate target photo or open image window (capture screen only if fromScreen===true or no photo found)
+  // Step 1: Directly screenshot open image/desktop (hiding Ganpat briefly) if raw image wasn't supplied
   if (!inputBase64) {
     const capArgs = ['-CaptureOnly', '-ExcludePid', String(process.pid)];
     if (typeof args.targetName === 'string' && args.targetName.trim()) {
       capArgs.push('-TargetName', args.targetName.trim());
     }
-    if (args.fromScreen === true && !(typeof args.targetName === 'string' && args.targetName.trim())) {
+    if (args.fromScreen !== false && !(typeof args.targetName === 'string' && args.targetName.trim())) {
       capArgs.push('-FromScreen');
     }
-    const capOut = await runPowerShellScript('modify-image.ps1', capArgs, true);
+
+    let restoredOpacity = false;
+    if (mainWindow && !mainWindow.isDestroyed() && capArgs.includes('-FromScreen')) {
+      mainWindow.setOpacity(0);
+      restoredOpacity = true;
+      await new Promise((r) => setTimeout(r, 45));
+    }
+
+    let capOut = '';
+    try {
+      capOut = await runPowerShellScript('modify-image.ps1', capArgs, true);
+    } finally {
+      if (restoredOpacity && mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.setOpacity(1);
+      }
+    }
+
     const cap = JSON.parse(capOut);
     inputPath = cap.inputPath;
     inputBase64 = fs.readFileSync(inputPath).toString('base64');
@@ -1347,6 +1418,37 @@ async function processImageWithLocalBackend(payload = {}) {
     }
     if (error) {
       aiFallbackError = error;
+    }
+
+    // Step 2b: Vision-guided AI edit fallback when Gemini native image-edit quota is 0
+    const isSimpleLocalFilter =
+      !editPrompt ||
+      /^(grayscale|black\s*and\s*white|sepia|warm|cool|blur|brighter|darker|invert|vintage|auto_enhance)$/i.test(
+        editPrompt
+      );
+    if (!isSimpleLocalFilter) {
+      try {
+        const visionPrompt = await describeImageForAiEdit(inputBase64, mimeType, promptForModel, apiKey);
+        const reimagined = await fetchPollinationsImage(visionPrompt || promptForModel);
+        if (reimagined?.data) {
+          const ext = reimagined.mimeType.includes('jpeg') ? 'jpg' : 'png';
+          const stamp = new Date().toTimeString().slice(0, 8).replace(/:/g, '');
+          const outPath = path.join(desktopDir, `ganpat_ai_edited_${stamp}.${ext}`);
+          fs.writeFileSync(outPath, Buffer.from(reimagined.data, 'base64'));
+
+          return {
+            ok: true,
+            inputPath,
+            outputPath: outPath,
+            modelUsed: visionPrompt ? 'gemini-vision+pollinations' : reimagined.modelUsed,
+            effectsApplied: editPrompt,
+            previewDataUrl: `data:${reimagined.mimeType};base64,${reimagined.data}`,
+            message: `AI modified image -> ${outPath}`
+          };
+        }
+      } catch (aiErr) {
+        aiFallbackError = aiFallbackError ? `${aiFallbackError}; ${aiErr.message}` : aiErr.message;
+      }
     }
   }
 
