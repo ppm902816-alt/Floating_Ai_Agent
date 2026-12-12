@@ -874,6 +874,10 @@ async function executeWindowsTask(name, args = {}) {
       return await processImageWithLocalBackend(args);
     }
 
+    case 'generate_ai_image': {
+      return await processGenerateAiImage(args);
+    }
+
     case 'read_or_copy_clipboard': {
       const action = String(args.action || 'read').trim().toLowerCase();
       if (action === 'copy' || action === 'write') {
@@ -956,6 +960,13 @@ function registerIpcHandlers() {
     return localBackendPort ? `http://127.0.0.1:${localBackendPort}` : '';
   });
 
+  ipcMain.on('shutdown-app', () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.close();
+    }
+    app.quit();
+  });
+
   ipcMain.handle('run-windows-task', async (_event, { name, args }) => {
     try {
       return await executeWindowsTask(name, args);
@@ -1013,58 +1024,200 @@ function postJsonHttps(urlString, bodyObj, timeoutMs = 45000) {
   });
 }
 
-async function callGeminiImageEditModel(inputBase64, mimeType, editPrompt, apiKey) {
-  if (!apiKey || !editPrompt) return null;
+function getJsonHttps(urlString, timeoutMs = 15000) {
+  return new Promise((resolve, reject) => {
+    const req = https.get(urlString, { timeout: timeoutMs }, (res) => {
+      let chunks = '';
+      res.on('data', (chunk) => {
+        chunks += chunk;
+      });
+      res.on('end', () => {
+        try {
+          resolve(JSON.parse(chunks));
+        } catch {
+          reject(new Error(`Invalid JSON (HTTP ${res.statusCode})`));
+        }
+      });
+    });
+    req.on('error', reject);
+    req.on('timeout', () => req.destroy(new Error('Model lookup timed out.')));
+  });
+}
 
-  const models = [
+async function discoverImageModels(apiKey) {
+  const genContentDefaults = [
     'gemini-2.5-flash-image',
-    'gemini-2.0-flash-exp-image-generation'
+    'gemini-2.5-flash-image-preview',
+    'gemini-2.0-flash-exp-image-generation',
+    'gemini-2.0-flash-preview-image-generation',
+    'nano-banana-pro-preview'
+  ];
+  const imagenDefaults = [
+    'imagen-3.0-generate-002',
+    'imagen-4.0-generate-001'
   ];
 
-  for (const model of models) {
+  try {
+    const data = await getJsonHttps(
+      `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`
+    );
+    const models = Array.isArray(data?.models) ? data.models : [];
+    const discoveredGen = [];
+    const discoveredPredict = [];
+
+    for (const m of models) {
+      const shortName = String(m.name || '').replace(/^models\//, '');
+      const methods = Array.isArray(m.supportedGenerationMethods) ? m.supportedGenerationMethods : [];
+      if (/image|banana/i.test(shortName) && methods.includes('generateContent')) {
+        discoveredGen.push(shortName);
+      }
+      if (/imagen/i.test(shortName) && methods.includes('predict')) {
+        discoveredPredict.push(shortName);
+      }
+    }
+
+    return {
+      genContentModels: [...new Set([...discoveredGen, ...genContentDefaults])],
+      predictModels: [...new Set([...discoveredPredict, ...imagenDefaults])]
+    };
+  } catch {
+    return {
+      genContentModels: genContentDefaults,
+      predictModels: imagenDefaults
+    };
+  }
+}
+
+function extractInlineImageFromResponse(result) {
+  const candidates = result?.candidates || [];
+  for (const cand of candidates) {
+    const parts = cand?.content?.parts || [];
+    for (const part of parts) {
+      const inline = part?.inlineData || part?.inline_data;
+      if (inline?.data) {
+        return {
+          data: inline.data,
+          mimeType: inline.mimeType || inline.mime_type || 'image/png'
+        };
+      }
+    }
+  }
+  return null;
+}
+
+async function callGeminiImageModel({ prompt, inputBase64 = '', mimeType = 'image/png', apiKey }) {
+  if (!apiKey || !prompt) {
+    return { image: null, error: 'Missing Gemini API key or prompt.' };
+  }
+
+  const { genContentModels, predictModels } = await discoverImageModels(apiKey);
+  let lastError = 'No image generation model succeeded on this API key.';
+
+  for (const model of genContentModels) {
     try {
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
-      const result = await postJsonHttps(url, {
-        contents: [
-          {
-            role: 'user',
-            parts: [
-              {
-                inlineData: {
-                  mimeType: mimeType || 'image/png',
-                  data: inputBase64
-                }
-              },
-              {
-                text: `Edit this image cleanly according to this instruction and return the edited image: ${editPrompt}`
-              }
-            ]
+      const parts = [];
+      if (inputBase64) {
+        parts.push({
+          inlineData: {
+            mimeType: mimeType || 'image/png',
+            data: inputBase64
           }
-        ],
+        });
+        parts.push({
+          text: `Edit this image cleanly according to this instruction and output the edited image: ${prompt}`
+        });
+      } else {
+        parts.push({
+          text: `Generate a high-quality, detailed image for: ${prompt}`
+        });
+      }
+
+      const result = await postJsonHttps(url, {
+        contents: [{ role: 'user', parts }],
         generationConfig: {
-          responseModalities: ['TEXT', 'IMAGE']
+          responseModalities: ['IMAGE', 'TEXT']
         }
       });
 
-      const candidates = result?.candidates || [];
-      for (const cand of candidates) {
-        const parts = cand?.content?.parts || [];
-        for (const part of parts) {
-          if (part?.inlineData?.data) {
-            return {
-              data: part.inlineData.data,
-              mimeType: part.inlineData.mimeType || 'image/png',
-              modelUsed: model
-            };
-          }
-        }
+      const extracted = extractInlineImageFromResponse(result);
+      if (extracted) {
+        return {
+          image: {
+            ...extracted,
+            modelUsed: model
+          },
+          error: null
+        };
       }
     } catch (err) {
-      console.warn(`[Backend] ${model} failed:`, err.message);
+      lastError = `${model}: ${err.message}`;
+      console.warn(`[Backend] ${lastError}`);
     }
   }
 
-  return null;
+  // Try Imagen :predict for pure text-to-image generation
+  if (!inputBase64) {
+    for (const model of predictModels) {
+      try {
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:predict?key=${encodeURIComponent(apiKey)}`;
+        const result = await postJsonHttps(url, {
+          instances: [{ prompt }],
+          parameters: { sampleCount: 1 }
+        });
+        const pred = result?.predictions?.[0];
+        if (pred?.bytesBase64Encoded) {
+          return {
+            image: {
+              data: pred.bytesBase64Encoded,
+              mimeType: pred.mimeType || 'image/png',
+              modelUsed: model
+            },
+            error: null
+          };
+        }
+      } catch (err) {
+        lastError = `${model}: ${err.message}`;
+        console.warn(`[Backend] ${lastError}`);
+      }
+    }
+  }
+
+  return { image: null, error: lastError };
+}
+
+async function processGenerateAiImage(payload = {}) {
+  const prompt = String(payload.prompt || '').trim();
+  const apiKey = String(payload.apiKey || '').trim();
+  if (!prompt) return { ok: false, error: 'Image prompt is required.' };
+  if (!apiKey) return { ok: false, error: 'Gemini API key is required for AI image generation.' };
+
+  const desktopDir = dedupeExistingDirs([
+    app.getPath('desktop'),
+    path.join(os.homedir(), 'Desktop')
+  ])[0] || app.getPath('desktop');
+
+  const { image, error } = await callGeminiImageModel({ prompt, apiKey });
+  if (!image?.data) {
+    return {
+      ok: false,
+      error: `AI image generation failed (${error}). Note: Gemini free-tier keys often have quota 0 for image generation unless billing is enabled in Google AI Studio.`
+    };
+  }
+
+  const ext = image.mimeType.includes('jpeg') ? 'jpg' : 'png';
+  const stamp = new Date().toTimeString().slice(0, 8).replace(/:/g, '');
+  const outPath = path.join(desktopDir, `ganpat_ai_${stamp}.${ext}`);
+  fs.writeFileSync(outPath, Buffer.from(image.data, 'base64'));
+
+  return {
+    ok: true,
+    outputPath: outPath,
+    modelUsed: image.modelUsed,
+    prompt,
+    previewDataUrl: `data:${image.mimeType};base64,${image.data}`,
+    message: `Generated AI image via ${image.modelUsed} -> ${outPath}`
+  };
 }
 
 async function processImageWithLocalBackend(payload = {}) {
@@ -1102,29 +1255,39 @@ async function processImageWithLocalBackend(payload = {}) {
     args.cropSquare === true ||
     (typeof args.resizeWidth === 'number' && args.resizeWidth > 16);
 
+  let aiFallbackError = '';
+
   // Step 2: Run Gemini image editing model when an AI edit prompt & API key are available
   if (apiKey && !hasGeometricTransform && (editPrompt || (args.effect && args.effect !== 'none'))) {
     const promptForModel =
       editPrompt ||
       `Apply a clean, natural ${args.effect.replace(/_/g, ' ')} photographic look to this image.`;
 
-    const edited = await callGeminiImageEditModel(inputBase64, mimeType, promptForModel, apiKey);
-    if (edited?.data) {
-      const ext = edited.mimeType.includes('jpeg') ? 'jpg' : 'png';
-      const baseName = inputPath ? path.basename(inputPath, path.extname(inputPath)) : 'jarvis_window';
+    const { image, error } = await callGeminiImageModel({
+      prompt: promptForModel,
+      inputBase64,
+      mimeType,
+      apiKey
+    });
+    if (image?.data) {
+      const ext = image.mimeType.includes('jpeg') ? 'jpg' : 'png';
+      const baseName = inputPath ? path.basename(inputPath, path.extname(inputPath)) : 'ganpat_window';
       const stamp = new Date().toTimeString().slice(0, 8).replace(/:/g, '');
       const outPath = path.join(desktopDir, `${baseName}_edited_${stamp}.${ext}`);
-      fs.writeFileSync(outPath, Buffer.from(edited.data, 'base64'));
+      fs.writeFileSync(outPath, Buffer.from(image.data, 'base64'));
 
       return {
         ok: true,
         inputPath,
         outputPath: outPath,
-        modelUsed: edited.modelUsed,
+        modelUsed: image.modelUsed,
         effectsApplied: editPrompt || args.effect || 'ai_edit',
-        previewDataUrl: `data:${edited.mimeType};base64,${edited.data}`,
-        message: `Edited image via ${edited.modelUsed} -> ${outPath}`
+        previewDataUrl: `data:${image.mimeType};base64,${image.data}`,
+        message: `Edited image via ${image.modelUsed} -> ${outPath}`
       };
+    }
+    if (error) {
+      aiFallbackError = error;
     }
   }
 
@@ -1178,8 +1341,11 @@ async function processImageWithLocalBackend(payload = {}) {
   return {
     ...parsed,
     modelUsed: 'local-image-processor',
+    aiError: aiFallbackError || null,
     previewDataUrl: `data:image/png;base64,${previewB64}`,
-    message: `Edited image locally (${parsed.effectsApplied}) -> ${parsed.outputPath}`
+    message: aiFallbackError
+      ? `Local filter applied (${parsed.effectsApplied}); AI model note: ${aiFallbackError}`
+      : `Edited image locally (${parsed.effectsApplied}) -> ${parsed.outputPath}`
   };
 }
 
@@ -1196,19 +1362,21 @@ function startLocalBackendServer() {
         return;
       }
 
-      if (req.method === 'POST' && req.url === '/api/edit-image') {
+      if (req.method === 'POST' && (req.url === '/api/edit-image' || req.url === '/api/generate-image')) {
         const chunks = [];
         req.on('data', (chunk) => chunks.push(chunk));
         req.on('end', async () => {
           try {
             const raw = Buffer.concat(chunks).toString('utf8');
             const payload = raw ? JSON.parse(raw) : {};
-            const result = await processImageWithLocalBackend(payload);
+            const result = req.url === '/api/generate-image'
+              ? await processGenerateAiImage(payload)
+              : await processImageWithLocalBackend(payload);
             res.writeHead(200, { 'Content-Type': 'application/json' });
             res.end(JSON.stringify(result));
           } catch (err) {
             res.writeHead(500, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ ok: false, error: err.message || 'Image edit failed.' }));
+            res.end(JSON.stringify({ ok: false, error: err.message || 'Image request failed.' }));
           }
         });
         return;

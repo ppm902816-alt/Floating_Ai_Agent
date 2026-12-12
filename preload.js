@@ -10,5 +10,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.send('set-window-position', bounds);
   },
   runWindowsTask: (name, args) => ipcRenderer.invoke('run-windows-task', { name, args }),
-  getBackendUrl: () => ipcRenderer.invoke('get-backend-url')
+  getBackendUrl: () => ipcRenderer.invoke('get-backend-url'),
+  shutdownApp: () => ipcRenderer.send('shutdown-app')
 });

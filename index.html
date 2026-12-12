@@ -69,6 +69,18 @@
         </div>
       </div>
 
+      <!-- Scrollable Copyable Code Viewer Card (for programming answers) -->
+      <div id="code-preview-card" class="code-preview-card hidden" role="region" aria-label="Code Output">
+        <div class="code-preview-header">
+          <span id="code-preview-title" class="code-preview-title">Code</span>
+          <div class="code-preview-actions">
+            <button id="btn-copy-code" class="code-action-btn" type="button" title="Copy code">Copy</button>
+            <button id="btn-close-code" class="image-preview-close" type="button" title="Close code">×</button>
+          </div>
+        </div>
+        <pre id="code-preview-body" class="code-preview-body"><code id="code-preview-code"></code></pre>
+      </div>
+
       <!-- Transparent WebGL canvas container for TalkingHead -->
       <div id="avatar-container" class="avatar-container"></div>
 
@@ -153,23 +165,6 @@
           <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z" />
             <circle cx="12" cy="13" r="3" />
-          </svg>
-        </button>
-
-        <button
-          id="btn-float"
-          class="pill-btn icon-btn"
-          type="button"
-          title="Float freely around screen"
-          aria-pressed="false"
-        >
-          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <polyline points="5 9 2 12 5 15" />
-            <polyline points="9 5 12 2 15 5" />
-            <polyline points="15 19 12 22 9 19" />
-            <polyline points="19 9 22 12 19 15" />
-            <line x1="2" x2="22" y1="12" y2="12" />
-            <line x1="12" x2="12" y1="2" y2="22" />
           </svg>
         </button>
 
@@ -264,6 +259,17 @@
             <line x1="2" x2="22" y1="2" y2="22" />
           </svg>
         </button>
+        <button
+          id="btn-bar-settings"
+          class="bar-icon-btn"
+          type="button"
+          title="Ganpat Settings (Hide Avatar, API Key, Shutdown)"
+        >
+          <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="3" />
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z" />
+          </svg>
+        </button>
         <button id="btn-send-chat" class="chat-send-btn" type="submit" title="Send message">
           <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
             <line x1="22" x2="11" y1="2" y2="13" />
@@ -272,15 +278,23 @@
         </button>
       </form>
 
-      <!-- API Key Popover Modal -->
+      <!-- Ganpat Settings Popover Modal -->
       <div id="api-modal-backdrop" class="api-modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="api-modal-title">
         <form id="api-form" class="api-modal">
           <div class="api-modal-header">
-            <h2 id="api-modal-title">Gemini API Key</h2>
+            <h2 id="api-modal-title">Ganpat Settings</h2>
             <button id="btn-close-modal" class="close-btn" type="button" aria-label="Close">&times;</button>
           </div>
+          <label class="modal-toggle-row">
+            <input id="chk-hide-model" type="checkbox" />
+            <span>Hide 3D avatar model</span>
+          </label>
+          <label class="modal-toggle-row">
+            <input id="chk-rgb-glow" type="checkbox" checked />
+            <span>RGB aura behind model</span>
+          </label>
           <p class="api-modal-hint">
-            Stored locally in <code>localStorage</code> and sent directly to Gemini Live API.
+            Gemini API Key (saved locally in <code>localStorage</code>):
           </p>
           <input
             id="api-key-input"
@@ -291,14 +305,11 @@
             spellcheck="false"
             required
           />
-          <label class="modal-toggle-row">
-            <input id="chk-hide-model" type="checkbox" />
-            <span>Hide 3D avatar model</span>
-          </label>
           <div class="api-modal-actions">
             <button id="btn-clear-key" class="modal-btn secondary" type="button">Clear</button>
             <button id="btn-save-key" class="modal-btn primary" type="submit">Save Key</button>
           </div>
+          <button id="btn-modal-shutdown" class="modal-shutdown-btn" type="button">Shut Down Ganpat</button>
         </form>
       </div>
     </div>

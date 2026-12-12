@@ -333,6 +333,58 @@ const WINDOWS_TOOL_DECLARATIONS = [
     }
   },
   {
+    name: 'generate_ai_image',
+    description:
+      'Generate a brand-new AI image from a text prompt using the backend Gemini Image / Imagen model, save it to Desktop, and display a live preview card inside Ganpat\'s UI.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        prompt: {
+          type: 'STRING',
+          description: 'Detailed prompt describing the AI image to generate.'
+        }
+      },
+      required: ['prompt']
+    }
+  },
+  {
+    name: 'show_code_snippet',
+    description:
+      'Display formatted, copyable source code in a dedicated scrollable Code Viewer panel inside Ganpat\'s UI whenever Pranav asks for code, a script, or programming examples.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        title: {
+          type: 'STRING',
+          description: 'Short title for the code snippet (e.g. "Python QuickSort", "React Counter").'
+        },
+        language: {
+          type: 'STRING',
+          description: 'Programming language (e.g. "python", "javascript", "html", "css", "cpp", "powershell").'
+        },
+        code: {
+          type: 'STRING',
+          description: 'Complete clean source code with proper newlines and indentation.'
+        }
+      },
+      required: ['code']
+    }
+  },
+  {
+    name: 'shutdown_assistant',
+    description:
+      'Shut down and close Ganpat cleanly with a depth-out animation after Pranav asks or gives permission to shut down.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        reason: {
+          type: 'STRING',
+          description: 'Brief shutdown reason or farewell note.'
+        }
+      }
+    }
+  },
+  {
     name: 'get_system_info',
     description: 'Get the user\'s real local time, Windows version, screen resolution, and memory usage.'
   }
@@ -584,8 +636,12 @@ export class GeminiLiveClient {
               'LISTENING SKILL: Pay close attention to Pranav\'s Indian English, Hindi, Marathi, and Hinglish pronunciation, soft speech, and natural pauses. Let him finish multi-part commands before acting, and if any word or name is genuinely unclear, politely ask him to repeat rather than guessing the wrong app or contact.',
               'CRITICAL ANTI-REPEAT RULE: Speak every answer strictly ONCE cleanly; never repeat sentences or phrases twice, and after receiving a toolResponse give at most one brief 1-sentence confirmation without repeating earlier words.',
               'Keep every spoken answer crisp, direct, and fast (1 to 3 short sentences unless asked for deep detail).',
-              'OWNER FACE RECOGNITION & CAMERA: Pranav is an Indian young man wearing dark round glasses. When camera vision is ON, recognize Pranav when you see him and accurately identify any product or object he holds up in his hand.',
-              'EMOJI REACTIONS: Whenever you answer something notable, call react_with_emoji with a fitting emoji for the topic. Whenever you appreciate, praise, thank, or feel proud of Pranav, you MUST call react_with_emoji with emoji "❤️".',
+              'OWNER FACE RECOGNITION & CAMERA: Pranav is an Indian young man wearing dark black square glasses. When camera vision is ON, recognize Pranav when you see him and accurately identify any product or object he holds up in his hand.',
+              'EMOJI REACTIONS: Whenever you answer something notable, call react_with_emoji with a rich fitting emoji (e.g. 💡 for ideas/answers, 🔥 for awesome, 💻 for code, 🖼️ for AI images, 🎨 for edits, 🎉 for celebration, ⚠️ for warning, ☕ for breaks, ✅ for success). Whenever you appreciate, praise, thank, or feel proud of Pranav, you MUST call react_with_emoji with emoji "❤️".',
+              'CRITICAL RULE FOR CODE & IMAGES: You CAN generate AI images and write/show real code directly on screen! Never say you cannot generate images or give code.',
+              '- Call generate_ai_image whenever Pranav asks you to create, draw, or generate a new AI image from a prompt.',
+              '- Call show_code_snippet whenever Pranav asks for any code, script, HTML/CSS/JS/Python/C++ snippet, or bug fix — pass the complete formatted code to show_code_snippet AND briefly explain it aloud.',
+              '- SHUTDOWN PERMISSION: You have full permission to shut down yourself cleanly when Pranav says to shut down, close, turn off, or exit. Say a quick brief farewell and call shutdown_assistant.',
               'CRITICAL RULE FOR LAPTOP ACTIONS: You actually CAN perform real actions on Pranav\'s Windows laptop via your tools. Emit the matching tool call FIRST, wait for toolResponse, and ALWAYS reply verbally confirming what you did.',
               '- Call open_gmail whenever asked to open Gmail or go to Gmail Sent ("sent"), Inbox, Drafts, Starred, Spam, Trash, or Compose.',
               '- Call toggle_camera({ enabled: true/false }) whenever asked to turn on/off the camera or look at something in Pranav\'s hand.',

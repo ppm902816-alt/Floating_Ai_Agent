@@ -4,6 +4,7 @@ import { GeminiLiveClient } from './gemini-live.js';
 
 const API_KEY_STORAGE_KEY = 'gemini_live_api_key';
 const HIDE_MODEL_STORAGE_KEY = 'ganpat_hide_model';
+const RGB_GLOW_STORAGE_KEY = 'ganpat_rgb_glow';
 
 const appEl = document.getElementById('app');
 const avatarContainer = document.getElementById('avatar-container');
@@ -18,7 +19,6 @@ const iconMicOn = document.getElementById('icon-mic-on');
 const iconMicOff = document.getElementById('icon-mic-off');
 const screenIndicator = document.getElementById('screen-indicator');
 const btnCamera = document.getElementById('btn-camera');
-const btnFloat = document.getElementById('btn-float');
 const btnGesture = document.getElementById('btn-gesture');
 const btnHideModel = document.getElementById('btn-hide-model');
 const btnSettings = document.getElementById('btn-settings');
@@ -37,6 +37,11 @@ const imagePreviewImg = document.getElementById('image-preview-img');
 const imagePreviewCaption = document.getElementById('image-preview-caption');
 const btnClosePreview = document.getElementById('btn-close-preview');
 const btnOpenPreview = document.getElementById('btn-open-preview');
+const codePreviewCard = document.getElementById('code-preview-card');
+const codePreviewTitle = document.getElementById('code-preview-title');
+const codePreviewCode = document.getElementById('code-preview-code');
+const btnCopyCode = document.getElementById('btn-copy-code');
+const btnCloseCode = document.getElementById('btn-close-code');
 const gestureBar = document.getElementById('gesture-bar');
 const chatForm = document.getElementById('chat-form');
 const chatInput = document.getElementById('chat-input');
@@ -46,11 +51,14 @@ const barMicOff = document.getElementById('bar-mic-off');
 const btnBarHide = document.getElementById('btn-bar-hide');
 const barEyeOpen = document.getElementById('bar-eye-open');
 const barEyeOff = document.getElementById('bar-eye-off');
+const btnBarSettings = document.getElementById('btn-bar-settings');
 
 const apiModalBackdrop = document.getElementById('api-modal-backdrop');
 const apiForm = document.getElementById('api-form');
 const apiKeyInput = document.getElementById('api-key-input');
 const chkHideModel = document.getElementById('chk-hide-model');
+const chkRgbGlow = document.getElementById('chk-rgb-glow');
+const btnModalShutdown = document.getElementById('btn-modal-shutdown');
 const btnCloseModal = document.getElementById('btn-close-modal');
 const btnClearKey = document.getElementById('btn-clear-key');
 
@@ -71,11 +79,17 @@ let glossyCurrentGlow = 0.48;
 let glossySweepProgress = 1.2;
 let hasGreetedThisLaunch = false;
 let isModelHidden = localStorage.getItem(HIDE_MODEL_STORAGE_KEY) === 'true';
+let isRgbEnabled = localStorage.getItem(RGB_GLOW_STORAGE_KEY) !== 'false';
 let countdownInterval = null;
 let countdownRemainingSec = 0;
 let countdownLabel = '';
 let lastListeningEmojiAt = 0;
+let thinkingPauseTimer = null;
+let isShuttingDown = false;
+let depthPhase = 'idle'; // 'idle' | 'in' | 'out'
+let depthStartMs = 0;
 let arcReactorMid = null;
+let ganpatHeadTextGroup = null;
 const rgbColorHelperA = new THREE.Color();
 const rgbColorHelperB = new THREE.Color();
 const rgbColorHelperC = new THREE.Color();
@@ -122,21 +136,55 @@ let dragStartBounds = null;
 let dragCaptureEl = null;
 let dragCapturePointerId = null;
 
-// Autonomous desktop floating state
-let isAutoFloating = false;
-let floatRafId = null;
-let floatBounds = null;
-let floatWorkArea = null;
-let floatVx = 0.75;
-let floatVy = 0.5;
-let floatPosX = 0;
-let floatPosY = 0;
-let lastFloatTimestamp = 0;
-let lastFloatSentX = null;
-let lastFloatSentY = null;
 let hoverRafId = null;
 let pendingHoverX = 0;
 let pendingHoverY = 0;
+
+function showCodePreview(title, language, code) {
+  if (!codePreviewCard || !codePreviewCode || !code) return;
+  const langTag = language ? ` (${language})` : '';
+  codePreviewTitle.textContent = `${title || 'Code Snippet'}${langTag}`;
+  codePreviewCode.textContent = code;
+  codePreviewCard.classList.remove('hidden');
+}
+
+function showThinkingEmoji(durationMs = 4500) {
+  if (isSpeaking || isShuttingDown) return;
+  showReactionEmoji('🤔', 'Thinking...', durationMs);
+}
+
+function triggerDepthTransition(direction = 'in') {
+  depthPhase = direction;
+  depthStartMs = performance.now();
+  appEl.classList.remove('is-depth-in', 'is-depth-out');
+  void appEl.offsetWidth;
+  appEl.classList.add(direction === 'out' ? 'is-depth-out' : 'is-depth-in');
+
+  if (direction === 'in') {
+    window.setTimeout(() => {
+      appEl.classList.remove('is-depth-in');
+      if (depthPhase === 'in') depthPhase = 'idle';
+    }, 950);
+  }
+}
+
+async function executeAppShutdown(farewellNote = '') {
+  if (isShuttingDown) return;
+  isShuttingDown = true;
+  if (thinkingPauseTimer) {
+    clearTimeout(thinkingPauseTimer);
+    thinkingPauseTimer = null;
+  }
+  showReactionEmoji('⚡', 'Shutting down...', 2000);
+  if (farewellNote) {
+    showToast(farewellNote, 1800, true);
+  }
+  triggerDepthTransition('out');
+  window.setTimeout(() => {
+    geminiClient.disconnect();
+    window.electronAPI?.shutdownApp?.();
+  }, 1150);
+}
 
 function showImagePreview(dataUrl, outputPath, caption = 'Edited ready') {
   if (!dataUrl || !imagePreviewCard || !imagePreviewImg) return;
@@ -271,7 +319,16 @@ function detectContextualEmojiFromTranscript(text) {
   if (/\b(camera|holding|hand|recognize|pranav)\b/.test(lower)) return { emoji: '👀', label: '' };
   if (/\b(haha|funny|joke|lol)\b/.test(lower)) return { emoji: '😂', label: '' };
   if (/\b(file|folder|explorer|desktop|downloads)\b/.test(lower)) return { emoji: '📁', label: '' };
-  if (/\b(opened|launched|chrome|edge|search)\b/.test(lower)) return { emoji: '🚀', label: '' };
+  if (/\b(opened|launched|chrome|edge|search|rocket)\b/.test(lower)) return { emoji: '🚀', label: '' };
+  if (/\b(code|python|javascript|html|css|script|function|program|bug)\b/.test(lower)) return { emoji: '💻', label: '' };
+  if (/\b(idea|tip|hint|answer|solution|remember|concept)\b/.test(lower)) return { emoji: '💡', label: '' };
+  if (/\b(fire|lit|epic|mindblown|killer|incredible)\b/.test(lower)) return { emoji: '🔥', label: '' };
+  if (/\b(congrat|party|celebrate|winner|success|done|completed)\b/.test(lower)) return { emoji: '🎉', label: '' };
+  if (/\b(warning|careful|error|failed|issue|problem)\b/.test(lower)) return { emoji: '⚠️', label: '' };
+  if (/\b(tea|coffee|chai|break|rest)\b/.test(lower)) return { emoji: '☕', label: '' };
+  if (/\b(weather|sunny|rain|temperature)\b/.test(lower)) return { emoji: '🌤️', label: '' };
+  if (/\b(money|price|cost|salary|rupee|dollar)\b/.test(lower)) return { emoji: '💰', label: '' };
+  if (/\b(bye|goodbye|shutdown|goodnight)\b/.test(lower)) return { emoji: '👋', label: '' };
   return null;
 }
 
@@ -370,17 +427,18 @@ function updateHoverState(clientX, clientY) {
   const overChat = isPointInsideElement(clientX, clientY, chatForm);
   const overBanner = isPointInsideElement(clientX, clientY, fallbackBanner);
   const overPreview = isPointInsideElement(clientX, clientY, imagePreviewCard);
+  const overCode = isPointInsideElement(clientX, clientY, codePreviewCard);
   const overTimer = isPointInsideElement(clientX, clientY, timerPill);
   const overAvatar = !isModelHidden && hitTestAvatar(clientX, clientY);
 
   appEl.classList.toggle('is-avatar-hovered', overAvatar);
 
-  if (overAvatar || overPill || overBanner || overPreview || overTimer) {
+  if (overAvatar || overPill || overBanner || overPreview || overCode || overTimer) {
     appEl.classList.add('is-hovered');
     setMousePassThrough(false);
   } else {
     appEl.classList.remove('is-hovered');
-    setMousePassThrough(!(overChat || chatFocused || overPreview || overTimer));
+    setMousePassThrough(!(overChat || chatFocused || overPreview || overCode || overTimer));
   }
 }
 
@@ -753,6 +811,49 @@ function createArcReactorBackdrop() {
   rocket.add(bodyMesh, noseMesh, porthole, leftFin, rightFin, flameOuter, flameInner);
   head.scene.add(rocket);
 
+  // 3D "GANPAT" depth text behind his head (occluded cleanly behind head with true Z-depth layers)
+  const textCanvas = document.createElement('canvas');
+  textCanvas.width = 512;
+  textCanvas.height = 160;
+  const tctx = textCanvas.getContext('2d');
+  const grad = tctx.createLinearGradient(30, 0, 482, 0);
+  grad.addColorStop(0, '#f43f5e');
+  grad.addColorStop(0.5, '#f8fafc');
+  grad.addColorStop(1, '#22d3ee');
+  tctx.font = '900 104px "Segoe UI", Arial, sans-serif';
+  tctx.textAlign = 'center';
+  tctx.textBaseline = 'middle';
+  tctx.shadowColor = 'rgba(239, 68, 68, 0.85)';
+  tctx.shadowBlur = 18;
+  tctx.fillStyle = grad;
+  tctx.fillText('GANPAT', 256, 82);
+  tctx.lineWidth = 3;
+  tctx.strokeStyle = 'rgba(255, 255, 255, 0.72)';
+  tctx.strokeText('GANPAT', 256, 82);
+
+  const textTex = new THREE.CanvasTexture(textCanvas);
+  textTex.needsUpdate = true;
+
+  const textGroup = new THREE.Group();
+  textGroup.position.set(0, 1.66, -0.34);
+  for (let layer = 3; layer >= 0; layer -= 1) {
+    const isFront = layer === 0;
+    const planeMat = new THREE.MeshBasicMaterial({
+      map: textTex,
+      color: isFront ? 0xffffff : 0x450a0a,
+      transparent: true,
+      opacity: isFront ? 0.95 : 0.45 - layer * 0.08,
+      depthTest: true,
+      depthWrite: false
+    });
+    const plane = new THREE.Mesh(new THREE.PlaneGeometry(0.46, 0.145), planeMat);
+    plane.position.z = -layer * 0.012;
+    plane.renderOrder = -11;
+    textGroup.add(plane);
+  }
+  head.scene.add(textGroup);
+  ganpatHeadTextGroup = textGroup;
+
   rocket3DGroup = rocket;
   rocketFlameOuter = flameOuter;
   rocketFlameInner = flameInner;
@@ -817,63 +918,64 @@ function attachOwnerGlassesToHead() {
 
   const glasses = new THREE.Group();
   glasses.name = 'OwnerGlasses';
-  glasses.position.set(mid.x, mid.y - eyeDist * 0.015, mid.z + eyeDist * 0.54);
+  glasses.position.set(mid.x, mid.y - eyeDist * 0.015, mid.z + eyeDist * 0.55);
 
   const frameMat = new THREE.MeshStandardMaterial({
-    color: 0x0b0f17,
-    roughness: 0.25,
-    metalness: 0.65
+    color: 0x050507,
+    roughness: 0.22,
+    metalness: 0.45
   });
   const lensMat = new THREE.MeshBasicMaterial({
     color: 0x93c5fd,
     transparent: true,
-    opacity: 0.15,
+    opacity: 0.14,
     side: THREE.DoubleSide
   });
 
-  // Large circular frames seated cleanly in front of the eyes without touching the cheeks
-  const radius = eyeDist * 0.39;
-  const tubeRadius = eyeDist * 0.028;
-  const halfSep = eyeDist * 0.54;
+  // Big bold black square glasses frames
+  const rimSize = eyeDist * 0.78;
+  const barT = eyeDist * 0.072;
+  const halfSep = eyeDist * 0.56;
 
-  const makeRoundRim = (cx) => {
+  const makeSquareRim = (cx) => {
     const rim = new THREE.Group();
     rim.position.set(cx, 0, 0);
 
-    const frame = new THREE.Mesh(
-      new THREE.TorusGeometry(radius, tubeRadius, 14, 36),
-      frameMat
-    );
-    const lens = new THREE.Mesh(
-      new THREE.CircleGeometry(radius - tubeRadius * 0.35, 36),
-      lensMat
-    );
+    const topBar = new THREE.Mesh(new THREE.BoxGeometry(rimSize + barT, barT * 1.1, barT), frameMat);
+    topBar.position.y = rimSize * 0.5;
+    const botBar = new THREE.Mesh(new THREE.BoxGeometry(rimSize + barT, barT * 0.95, barT), frameMat);
+    botBar.position.y = -rimSize * 0.5;
+    const leftBar = new THREE.Mesh(new THREE.BoxGeometry(barT, rimSize, barT), frameMat);
+    leftBar.position.x = -rimSize * 0.5;
+    const rightBar = new THREE.Mesh(new THREE.BoxGeometry(barT, rimSize, barT), frameMat);
+    rightBar.position.x = rimSize * 0.5;
+    const lens = new THREE.Mesh(new THREE.PlaneGeometry(rimSize - barT * 0.6, rimSize - barT * 0.6), lensMat);
 
-    rim.add(frame, lens);
+    rim.add(topBar, botBar, leftBar, rightBar, lens);
     return rim;
   };
 
-  const bridgeSpan = Math.max(0.004, halfSep - radius + tubeRadius * 0.4);
+  const bridgeLen = Math.max(0.008, (halfSep - rimSize * 0.5) * 2 + barT * 0.6);
   const bridge = new THREE.Mesh(
-    new THREE.TorusGeometry(bridgeSpan, tubeRadius * 0.85, 10, 20, Math.PI),
+    new THREE.BoxGeometry(bridgeLen, barT, barT),
     frameMat
   );
-  bridge.position.set(0, radius * 0.12, 0);
+  bridge.position.set(0, rimSize * 0.28, 0);
 
-  const templeLen = eyeDist * 1.45;
+  const templeLen = eyeDist * 1.48;
   const leftTemple = new THREE.Mesh(
-    new THREE.BoxGeometry(tubeRadius * 1.5, tubeRadius * 1.6, templeLen),
+    new THREE.BoxGeometry(barT * 0.8, barT * 0.9, templeLen),
     frameMat
   );
-  leftTemple.position.set(-halfSep - radius + tubeRadius * 0.4, radius * 0.14, -templeLen * 0.5);
+  leftTemple.position.set(-halfSep - rimSize * 0.5, rimSize * 0.34, -templeLen * 0.5);
 
   const rightTemple = new THREE.Mesh(
-    new THREE.BoxGeometry(tubeRadius * 1.5, tubeRadius * 1.6, templeLen),
+    new THREE.BoxGeometry(barT * 0.8, barT * 0.9, templeLen),
     frameMat
   );
-  rightTemple.position.set(halfSep + radius - tubeRadius * 0.4, radius * 0.14, -templeLen * 0.5);
+  rightTemple.position.set(halfSep + rimSize * 0.5, rimSize * 0.34, -templeLen * 0.5);
 
-  glasses.add(makeRoundRim(-halfSep), makeRoundRim(halfSep), bridge, leftTemple, rightTemple);
+  glasses.add(makeSquareRim(-halfSep), makeSquareRim(halfSep), bridge, leftTemple, rightTemple);
   headBone.add(glasses);
 }
 
@@ -997,6 +1099,7 @@ async function initAvatar() {
       const now = performance.now();
 
       if (arcReactorGroup) {
+        arcReactorGroup.visible = isRgbEnabled;
         const tSec = now * 0.001;
         if (arcReactorOuter) {
           arcReactorOuter.rotation.z += step * (isSpeaking ? 1.4 : 0.45);
@@ -1014,6 +1117,38 @@ async function initAvatar() {
         }
         const pulse = isSpeaking ? 1.05 + Math.sin(now * 0.01) * 0.05 : 1.0;
         arcReactorGroup.scale.setScalar(pulse);
+      }
+
+      if (ganpatHeadTextGroup) {
+        let textZ = -0.34 + Math.sin(now * 0.0018) * 0.012;
+        let textScale = 1.0;
+        if (depthPhase === 'in') {
+          const p = Math.min(1, (now - depthStartMs) / 900);
+          const eased = 1 - Math.pow(1 - p, 3);
+          textZ = -0.85 + eased * 0.51;
+          textScale = 0.45 + eased * 0.55;
+        } else if (depthPhase === 'out') {
+          const p = Math.min(1, (now - depthStartMs) / 850);
+          const eased = p * p;
+          textZ = -0.34 - eased * 0.65;
+          textScale = Math.max(0.25, 1.0 - eased * 0.65);
+        }
+        ganpatHeadTextGroup.position.set(0, 1.66, textZ);
+        ganpatHeadTextGroup.scale.setScalar(textScale);
+      }
+
+      if (head?.armature && depthPhase !== 'idle') {
+        if (depthPhase === 'in') {
+          const p = Math.min(1, (now - depthStartMs) / 900);
+          const eased = 1 - Math.pow(1 - p, 3);
+          head.armature.position.z = -0.62 + eased * 0.62;
+        } else if (depthPhase === 'out') {
+          const p = Math.min(1, (now - depthStartMs) / 850);
+          const eased = p * p;
+          head.armature.position.z = -eased * 0.75;
+        }
+      } else if (head?.armature && head.armature.position.z !== 0) {
+        head.armature.position.z = 0;
       }
 
       if (glossyDiscMat) {
@@ -1184,6 +1319,7 @@ function updateUiState() {
   }
 
   appEl.classList.toggle('is-model-hidden', isModelHidden);
+  appEl.classList.toggle('is-rgb-off', !isRgbEnabled);
   btnHideModel?.classList.toggle('active', isModelHidden);
   btnHideModel?.setAttribute('aria-pressed', String(isModelHidden));
   btnBarHide?.classList.toggle('active', isModelHidden);
@@ -1193,6 +1329,15 @@ function updateUiState() {
   if (chkHideModel) {
     chkHideModel.checked = isModelHidden;
   }
+  if (chkRgbGlow) {
+    chkRgbGlow.checked = isRgbEnabled;
+  }
+}
+
+function setRgbEnabled(enabled) {
+  isRgbEnabled = Boolean(enabled);
+  localStorage.setItem(RGB_GLOW_STORAGE_KEY, String(isRgbEnabled));
+  updateUiState();
 }
 
 function toggleMuteState() {
@@ -1488,8 +1633,17 @@ const geminiClient = new GeminiLiveClient({
     const now = performance.now();
     if (now - lastListeningEmojiAt > 1400) {
       lastListeningEmojiAt = now;
-      showReactionEmoji('👂', 'Listening...', 1600);
+      showReactionEmoji('👂', 'Listening...', 1300);
     }
+    if (thinkingPauseTimer) {
+      clearTimeout(thinkingPauseTimer);
+    }
+    thinkingPauseTimer = window.setTimeout(() => {
+      thinkingPauseTimer = null;
+      if (!isSpeaking && !isMuted && isConnected) {
+        showThinkingEmoji(3600);
+      }
+    }, 1050);
   },
   onTranscript: (chunkText) => {
     turnTranscriptBuffer += ` ${chunkText}`;
@@ -1510,6 +1664,65 @@ const geminiClient = new GeminiLiveClient({
     }
   },
   onToolCall: async (call) => {
+    if (call.name === 'shutdown_assistant') {
+      executeAppShutdown(call.args?.reason || 'Goodbye Pranav!');
+      return { ok: true, shuttingDown: true, message: 'Shutting down Ganpat cleanly now.' };
+    }
+
+    if (call.name === 'show_code_snippet') {
+      const title = call.args?.title || 'Code Snippet';
+      const language = call.args?.language || '';
+      const code = call.args?.code || '';
+      if (!code) return { ok: false, error: 'Code content was empty.' };
+      showCodePreview(title, language, code);
+      showReactionEmoji('💻', title, 3400);
+      triggerGlossyRocketFx(true, 2600);
+      return { ok: true, displayed: true, title, message: `Displayed code "${title}" on screen.` };
+    }
+
+    if (call.name === 'generate_ai_image') {
+      showThinkingEmoji(8000);
+      try {
+        const apiKey = geminiClient.getApiKey() || (localStorage.getItem(API_KEY_STORAGE_KEY) || '').trim();
+        const backendUrl = window.electronAPI?.getBackendUrl ? await window.electronAPI.getBackendUrl() : '';
+        let generated = null;
+        if (backendUrl) {
+          const resp = await fetch(`${backendUrl}/api/generate-image`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ prompt: call.args?.prompt, apiKey })
+          });
+          generated = await resp.json();
+        } else {
+          generated = await window.electronAPI.runWindowsTask('generate_ai_image', {
+            prompt: call.args?.prompt,
+            apiKey
+          });
+        }
+
+        if (generated?.ok) {
+          triggerGlossyRocketFx(true, 2800);
+          showReactionEmoji('🖼️', 'Generated!', 3200);
+          if (generated.previewDataUrl) {
+            showImagePreview(generated.previewDataUrl, generated.outputPath, 'AI Generated');
+          }
+          if (generated.message) showToast(generated.message, 3600, true);
+          return {
+            ok: true,
+            outputPath: generated.outputPath,
+            modelUsed: generated.modelUsed,
+            message: generated.message
+          };
+        }
+        showReactionEmoji('⚠️', 'Image Error', 3000);
+        if (generated?.error) showToast(generated.error, 5500, false);
+        return generated || { ok: false, error: 'AI image generation failed.' };
+      } catch (err) {
+        showToast(err.message || 'AI image generation failed.', 5000, false);
+        return { ok: false, error: err.message || 'AI image generation failed.' };
+      }
+    }
+
     if (call.name === 'set_timer_reminder') {
       const secs = Number(call.args?.seconds) || 60;
       const lbl = call.args?.label || 'Timer';
@@ -1581,9 +1794,9 @@ const geminiClient = new GeminiLiveClient({
         }
 
         if (edited?.ok) {
-          // 3. Display UI preview immediately without interrupting Jarvis's live audio stream
+          // 3. Display UI preview immediately without interrupting Ganpat's live audio stream
           triggerGlossyRocketFx(true, 2600);
-          showReactionEmoji('🎨', 'Edited!', 3000);
+          showReactionEmoji('🎨', edited.modelUsed === 'local-image-processor' ? 'Filtered!' : 'AI Edited!', 3000);
           if (edited.previewDataUrl) {
             showImagePreview(
               edited.previewDataUrl,
@@ -1592,7 +1805,7 @@ const geminiClient = new GeminiLiveClient({
             );
           }
           if (edited.message) {
-            showToast(edited.message, 3200, true);
+            showToast(edited.message, edited.aiError ? 5200 : 3200, !edited.aiError);
           }
           // Omit giant base64 previewDataUrl when replying to Gemini Live WebSocket
           return {
@@ -1600,6 +1813,7 @@ const geminiClient = new GeminiLiveClient({
             inputPath: edited.inputPath,
             outputPath: edited.outputPath,
             modelUsed: edited.modelUsed,
+            aiError: edited.aiError || undefined,
             effectsApplied: edited.effectsApplied,
             message: edited.message
           };
@@ -1616,6 +1830,7 @@ const geminiClient = new GeminiLiveClient({
     if (!window.electronAPI?.runWindowsTask) {
       return { ok: false, error: 'Windows task bridge unavailable.' };
     }
+    showThinkingEmoji(4000);
     const result = await window.electronAPI.runWindowsTask(call.name, call.args);
     if (result?.ok) {
       triggerGlossyRocketFx(true, 2600);
@@ -1696,6 +1911,10 @@ async function handleConnectToggle() {
         },
         () => {
           isSpeaking = true;
+          if (thinkingPauseTimer) {
+            clearTimeout(thinkingPauseTimer);
+            thinkingPauseTimer = null;
+          }
           geminiClient.setAvatarSpeaking(true);
           triggerGlossyRocketFx(true, 2600);
           startSpeakingGestures();
@@ -1811,94 +2030,10 @@ async function handleChatSubmit(event) {
   const sent = geminiClient.sendText(text);
   if (sent) {
     chatInput.value = '';
+    showThinkingEmoji(5000);
   } else {
     showToast('Still connecting... try sending again in a moment.');
   }
-}
-
-async function stepAutoFloat(now) {
-  if (!isAutoFloating) return;
-
-  const modalOpen = !apiModalBackdrop.classList.contains('hidden');
-  const chatFocused = document.activeElement === chatInput;
-  const hovered = appEl.classList.contains('is-hovered');
-
-  if (!isDragging && !modalOpen && !chatFocused && !hovered && floatBounds && floatWorkArea) {
-    const dt = lastFloatTimestamp ? Math.min(60, now - lastFloatTimestamp) : 40;
-    if (dt >= 38) {
-      const speedScale = dt / 16.67;
-
-      floatPosX += floatVx * speedScale;
-      floatPosY += floatVy * speedScale;
-
-      const minX = floatWorkArea.x;
-      const maxX = Math.max(minX, floatWorkArea.x + floatWorkArea.width - floatBounds.width);
-      const minY = floatWorkArea.y;
-      const maxY = Math.max(minY, floatWorkArea.y + floatWorkArea.height - floatBounds.height);
-
-      if (floatPosX <= minX) {
-        floatPosX = minX;
-        floatVx = Math.abs(floatVx);
-      } else if (floatPosX >= maxX) {
-        floatPosX = maxX;
-        floatVx = -Math.abs(floatVx);
-      }
-
-      if (floatPosY <= minY) {
-        floatPosY = minY;
-        floatVy = Math.abs(floatVy);
-      } else if (floatPosY >= maxY) {
-        floatPosY = maxY;
-        floatVy = -Math.abs(floatVy);
-      }
-
-      const rx = Math.round(floatPosX);
-      const ry = Math.round(floatPosY);
-      if (rx !== lastFloatSentX || ry !== lastFloatSentY) {
-        lastFloatSentX = rx;
-        lastFloatSentY = ry;
-        window.electronAPI?.setWindowPosition({
-          x: rx,
-          y: ry,
-          width: floatBounds.width,
-          height: floatBounds.height
-        });
-      }
-      lastFloatTimestamp = now;
-    }
-  } else {
-    lastFloatTimestamp = now;
-  }
-
-  floatRafId = requestAnimationFrame(stepAutoFloat);
-}
-
-async function setAutoFloating(enabled) {
-  isAutoFloating = Boolean(enabled);
-  btnFloat.classList.toggle('active', isAutoFloating);
-  btnFloat.setAttribute('aria-pressed', String(isAutoFloating));
-  btnFloat.title = isAutoFloating ? 'Pin avatar in place' : 'Float freely around screen';
-
-  if (floatRafId !== null) {
-    cancelAnimationFrame(floatRafId);
-    floatRafId = null;
-  }
-
-  if (!isAutoFloating) return;
-
-  const [bounds, workArea] = await Promise.all([
-    window.electronAPI?.getWindowBounds?.(),
-    window.electronAPI?.getScreenWorkArea?.()
-  ]);
-
-  if (!isAutoFloating || !bounds || !workArea) return;
-
-  floatBounds = bounds;
-  floatWorkArea = workArea;
-  floatPosX = bounds.x;
-  floatPosY = bounds.y;
-  lastFloatTimestamp = performance.now();
-  floatRafId = requestAnimationFrame(stepAutoFloat);
 }
 
 function registerEventListeners() {
@@ -1965,15 +2100,6 @@ function registerEventListeners() {
     dragCaptureEl = null;
     dragCapturePointerId = null;
 
-    if (isAutoFloating && window.electronAPI?.getWindowBounds) {
-      const bounds = await window.electronAPI.getWindowBounds();
-      if (bounds) {
-        floatBounds = bounds;
-        floatPosX = bounds.x;
-        floatPosY = bounds.y;
-      }
-    }
-
     if (event) {
       updateHoverState(event.clientX, event.clientY);
     }
@@ -1990,6 +2116,11 @@ function registerEventListeners() {
   btnHideModel?.addEventListener('click', () => setModelHidden(!isModelHidden));
   btnBarHide?.addEventListener('click', () => setModelHidden(!isModelHidden));
   chkHideModel?.addEventListener('change', (e) => setModelHidden(e.target.checked));
+  chkRgbGlow?.addEventListener('change', (e) => setRgbEnabled(e.target.checked));
+  btnModalShutdown?.addEventListener('click', () => {
+    closeApiModal();
+    executeAppShutdown('Goodbye Pranav!');
+  });
   btnCancelTimer?.addEventListener('click', clearCountdownTimer);
 
   btnCamera.addEventListener('click', async () => {
@@ -2001,10 +2132,6 @@ function registerEventListeners() {
     } catch (err) {
       showToast(err.message || 'Could not access webcam.');
     }
-  });
-
-  btnFloat.addEventListener('click', () => {
-    setAutoFloating(!isAutoFloating);
   });
 
   btnGesture.addEventListener('click', () => {
@@ -2058,7 +2185,28 @@ function registerEventListeners() {
     }
   });
 
+  btnCloseCode?.addEventListener('click', () => {
+    codePreviewCard?.classList.add('hidden');
+  });
+
+  btnCopyCode?.addEventListener('click', async () => {
+    const codeText = codePreviewCode?.textContent || '';
+    if (!codeText) return;
+    try {
+      if (window.electronAPI?.runWindowsTask) {
+        await window.electronAPI.runWindowsTask('read_or_copy_clipboard', { action: 'copy', text: codeText });
+      } else {
+        await navigator.clipboard.writeText(codeText);
+      }
+      showToast('Code copied to clipboard!', 2200, true);
+      showReactionEmoji('📋', 'Copied!', 2000);
+    } catch {
+      showToast('Failed to copy code.');
+    }
+  });
+
   btnSettings.addEventListener('click', openApiModal);
+  btnBarSettings?.addEventListener('click', openApiModal);
   btnCloseModal.addEventListener('click', closeApiModal);
 
   apiModalBackdrop.addEventListener('click', (event) => {
@@ -2093,9 +2241,6 @@ function registerEventListeners() {
     if (fallbackRafId !== null) {
       cancelAnimationFrame(fallbackRafId);
     }
-    if (floatRafId !== null) {
-      cancelAnimationFrame(floatRafId);
-    }
     geminiClient.disconnect();
     if (head) {
       head.dispose();
@@ -2125,6 +2270,7 @@ async function bootstrap() {
   updateUiState();
   registerEventListeners();
   await initAvatar();
+  triggerDepthTransition('in');
   await autoConnectOnStartup();
 }
 
