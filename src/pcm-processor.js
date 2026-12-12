@@ -79,9 +79,9 @@ class PcmProcessor extends AudioWorkletProcessor {
       this.sampleIndex = 0;
       this.chunkEnergySq = 0;
 
-      // While the avatar is playing audio, suppress speaker bleed cleanly
-      // so room echo does not feed back into Gemini and make it repeat words twice.
-      if (this.avatarSpeaking && rms < 0.058) {
+      // While the avatar is playing audio, strictly gate speaker bleed
+      // so laptop speakers never feed back into Gemini and repeat Jarvis's voice.
+      if (this.avatarSpeaking && rms < 0.14) {
         return;
       }
 

@@ -1,10 +1,13 @@
 const { app, BrowserWindow, ipcMain, session, desktopCapturer, screen, shell } = require('electron');
+const http = require('http');
+const https = require('https');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
 const { spawn } = require('child_process');
 
 let mainWindow = null;
+let localBackendPort = null;
 
 function createWindow() {
   const primaryDisplay = screen.getPrimaryDisplay();
@@ -847,45 +850,28 @@ async function executeWindowsTask(name, args = {}) {
       return { ok: true, message: `Executed media control: ${action}` };
     }
 
-    case 'modify_desktop_image': {
-      const psArgs = [];
+    case 'capture_open_window': {
+      const psArgs = ['-CaptureOnly', '-ExcludePid', String(process.pid)];
+      if (args.fromScreen !== false && !args.targetName) {
+        psArgs.push('-FromScreen');
+      }
       if (typeof args.targetName === 'string' && args.targetName.trim()) {
         psArgs.push('-TargetName', args.targetName.trim());
       }
-      if (typeof args.effect === 'string' && args.effect.trim()) {
-        psArgs.push('-Effect', args.effect.trim());
-      }
-      if (typeof args.brightness === 'number' && !Number.isNaN(args.brightness)) {
-        psArgs.push('-Brightness', String(args.brightness));
-      }
-      if (typeof args.contrast === 'number' && !Number.isNaN(args.contrast)) {
-        psArgs.push('-Contrast', String(args.contrast));
-      }
-      if (typeof args.rotate === 'number' && [90, 180, 270].includes(args.rotate)) {
-        psArgs.push('-Rotate', String(args.rotate));
-      }
-      if (typeof args.flip === 'string' && args.flip.trim()) {
-        psArgs.push('-Flip', args.flip.trim());
-      }
-      if (typeof args.resizeWidth === 'number' && args.resizeWidth > 16) {
-        psArgs.push('-ResizeWidth', String(Math.round(args.resizeWidth)));
-      }
-      if (args.cropSquare === true) {
-        psArgs.push('-CropSquare');
-      }
-      if (args.fromScreen === true) {
-        psArgs.push('-FromScreen');
-      }
-      if (args.overwrite === true) {
-        psArgs.push('-Overwrite');
-      }
-
       const out = await runPowerShellScript('modify-image.ps1', psArgs, true);
-      const parsed = JSON.parse(out);
+      const cap = JSON.parse(out);
+      const buf = fs.readFileSync(cap.inputPath);
       return {
-        ...parsed,
-        message: `Modified photo (${parsed.effectsApplied}) -> ${parsed.outputPath}`
+        ok: true,
+        inputPath: cap.inputPath,
+        desktopDir: cap.desktopDir,
+        imageBase64: buf.toString('base64'),
+        mimeType: 'image/png'
       };
+    }
+
+    case 'modify_desktop_image': {
+      return await processImageWithLocalBackend(args);
     }
 
     case 'get_system_info': {
@@ -945,6 +931,10 @@ function registerIpcHandlers() {
     });
   });
 
+  ipcMain.handle('get-backend-url', () => {
+    return localBackendPort ? `http://127.0.0.1:${localBackendPort}` : '';
+  });
+
   ipcMain.handle('run-windows-task', async (_event, { name, args }) => {
     try {
       return await executeWindowsTask(name, args);
@@ -952,6 +942,266 @@ function registerIpcHandlers() {
       console.error(`[Main] Windows task "${name}" failed:`, err);
       return { ok: false, error: err.message || 'Task execution failed.' };
     }
+  });
+}
+
+function postJsonHttps(urlString, bodyObj, timeoutMs = 45000) {
+  return new Promise((resolve, reject) => {
+    const parsed = new URL(urlString);
+    const bodyStr = JSON.stringify(bodyObj);
+
+    const req = https.request(
+      {
+        hostname: parsed.hostname,
+        path: parsed.pathname + parsed.search,
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Content-Length': Buffer.byteLength(bodyStr)
+        },
+        timeout: timeoutMs
+      },
+      (res) => {
+        let chunks = '';
+        res.on('data', (chunk) => {
+          chunks += chunk;
+        });
+        res.on('end', () => {
+          let json = null;
+          try {
+            json = JSON.parse(chunks);
+          } catch {
+            // Non-JSON response
+          }
+          if (res.statusCode >= 200 && res.statusCode < 300 && json) {
+            resolve(json);
+          } else {
+            const msg = json?.error?.message || `HTTP ${res.statusCode}`;
+            reject(new Error(msg));
+          }
+        });
+      }
+    );
+
+    req.on('error', reject);
+    req.on('timeout', () => {
+      req.destroy(new Error('Image editing request timed out.'));
+    });
+    req.write(bodyStr);
+    req.end();
+  });
+}
+
+async function callGeminiImageEditModel(inputBase64, mimeType, editPrompt, apiKey) {
+  if (!apiKey || !editPrompt) return null;
+
+  const models = [
+    'gemini-2.5-flash-image',
+    'gemini-2.0-flash-exp-image-generation'
+  ];
+
+  for (const model of models) {
+    try {
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
+      const result = await postJsonHttps(url, {
+        contents: [
+          {
+            role: 'user',
+            parts: [
+              {
+                inlineData: {
+                  mimeType: mimeType || 'image/png',
+                  data: inputBase64
+                }
+              },
+              {
+                text: `Edit this image cleanly according to this instruction and return the edited image: ${editPrompt}`
+              }
+            ]
+          }
+        ],
+        generationConfig: {
+          responseModalities: ['TEXT', 'IMAGE']
+        }
+      });
+
+      const candidates = result?.candidates || [];
+      for (const cand of candidates) {
+        const parts = cand?.content?.parts || [];
+        for (const part of parts) {
+          if (part?.inlineData?.data) {
+            return {
+              data: part.inlineData.data,
+              mimeType: part.inlineData.mimeType || 'image/png',
+              modelUsed: model
+            };
+          }
+        }
+      }
+    } catch (err) {
+      console.warn(`[Backend] ${model} failed:`, err.message);
+    }
+  }
+
+  return null;
+}
+
+async function processImageWithLocalBackend(payload = {}) {
+  const args = payload || {};
+  const desktopDir = dedupeExistingDirs([
+    app.getPath('desktop'),
+    path.join(os.homedir(), 'Desktop')
+  ])[0] || app.getPath('desktop');
+
+  let inputPath = typeof args.inputPath === 'string' ? args.inputPath : '';
+  let inputBase64 = typeof args.imageBase64 === 'string' ? args.imageBase64 : '';
+  let mimeType = typeof args.mimeType === 'string' ? args.mimeType : 'image/png';
+
+  // Step 1: Capture the open window (or locate target file) if raw image wasn't supplied
+  if (!inputBase64) {
+    const capArgs = ['-CaptureOnly', '-ExcludePid', String(process.pid)];
+    if (typeof args.targetName === 'string' && args.targetName.trim()) {
+      capArgs.push('-TargetName', args.targetName.trim());
+    }
+    if (args.fromScreen !== false && !(typeof args.targetName === 'string' && args.targetName.trim())) {
+      capArgs.push('-FromScreen');
+    }
+    const capOut = await runPowerShellScript('modify-image.ps1', capArgs, true);
+    const cap = JSON.parse(capOut);
+    inputPath = cap.inputPath;
+    inputBase64 = fs.readFileSync(inputPath).toString('base64');
+  }
+
+  const editPrompt = typeof args.editPrompt === 'string' ? args.editPrompt.trim() : '';
+  const apiKey = typeof args.apiKey === 'string' ? args.apiKey.trim() : '';
+  const hasGeometricTransform =
+    [90, 180, 270].includes(args.rotate) ||
+    args.flip === 'horizontal' ||
+    args.flip === 'vertical' ||
+    args.cropSquare === true ||
+    (typeof args.resizeWidth === 'number' && args.resizeWidth > 16);
+
+  // Step 2: Run Gemini image editing model when an AI edit prompt & API key are available
+  if (apiKey && !hasGeometricTransform && (editPrompt || (args.effect && args.effect !== 'none'))) {
+    const promptForModel =
+      editPrompt ||
+      `Apply a clean, natural ${args.effect.replace(/_/g, ' ')} photographic look to this image.`;
+
+    const edited = await callGeminiImageEditModel(inputBase64, mimeType, promptForModel, apiKey);
+    if (edited?.data) {
+      const ext = edited.mimeType.includes('jpeg') ? 'jpg' : 'png';
+      const baseName = inputPath ? path.basename(inputPath, path.extname(inputPath)) : 'jarvis_window';
+      const stamp = new Date().toTimeString().slice(0, 8).replace(/:/g, '');
+      const outPath = path.join(desktopDir, `${baseName}_edited_${stamp}.${ext}`);
+      fs.writeFileSync(outPath, Buffer.from(edited.data, 'base64'));
+
+      return {
+        ok: true,
+        inputPath,
+        outputPath: outPath,
+        modelUsed: edited.modelUsed,
+        effectsApplied: editPrompt || args.effect || 'ai_edit',
+        previewDataUrl: `data:${edited.mimeType};base64,${edited.data}`,
+        message: `Edited image via ${edited.modelUsed} -> ${outPath}`
+      };
+    }
+  }
+
+  // Step 3: Local GDI filter fallback (fast, offline-safe, non-intrusive via -NoOpen)
+  const psArgs = ['-NoOpen', '-ExcludePid', String(process.pid)];
+  if (inputPath && fs.existsSync(inputPath)) {
+    psArgs.push('-TargetName', inputPath);
+  } else {
+    psArgs.push('-FromScreen');
+  }
+  if (typeof args.effect === 'string' && args.effect.trim()) {
+    psArgs.push('-Effect', args.effect.trim());
+  } else if (editPrompt) {
+    // Infer sensible fallback effect if AI model was unavailable
+    const p = editPrompt.toLowerCase();
+    if (/black.?white|grayscale|mono/.test(p)) psArgs.push('-Effect', 'grayscale');
+    else if (/sepia|retro|old/.test(p)) psArgs.push('-Effect', 'sepia');
+    else if (/warm|golden|sunset/.test(p)) psArgs.push('-Effect', 'warm');
+    else if (/cool|blue|cyber/.test(p)) psArgs.push('-Effect', 'cool');
+    else if (/blur|soft/.test(p)) psArgs.push('-Effect', 'blur');
+    else if (/bright/.test(p)) psArgs.push('-Effect', 'brighter');
+    else if (/dark|night/.test(p)) psArgs.push('-Effect', 'darker');
+    else psArgs.push('-Effect', 'auto_enhance');
+  }
+  if (typeof args.brightness === 'number' && !Number.isNaN(args.brightness)) {
+    psArgs.push('-Brightness', String(args.brightness));
+  }
+  if (typeof args.contrast === 'number' && !Number.isNaN(args.contrast)) {
+    psArgs.push('-Contrast', String(args.contrast));
+  }
+  if (typeof args.rotate === 'number' && [90, 180, 270].includes(args.rotate)) {
+    psArgs.push('-Rotate', String(args.rotate));
+  }
+  if (typeof args.flip === 'string' && args.flip.trim()) {
+    psArgs.push('-Flip', args.flip.trim());
+  }
+  if (typeof args.resizeWidth === 'number' && args.resizeWidth > 16) {
+    psArgs.push('-ResizeWidth', String(Math.round(args.resizeWidth)));
+  }
+  if (args.cropSquare === true) {
+    psArgs.push('-CropSquare');
+  }
+  if (args.overwrite === true) {
+    psArgs.push('-Overwrite');
+  }
+
+  const out = await runPowerShellScript('modify-image.ps1', psArgs, true);
+  const parsed = JSON.parse(out);
+  const previewB64 = fs.readFileSync(parsed.outputPath).toString('base64');
+
+  return {
+    ...parsed,
+    modelUsed: 'local-image-processor',
+    previewDataUrl: `data:image/png;base64,${previewB64}`,
+    message: `Edited image locally (${parsed.effectsApplied}) -> ${parsed.outputPath}`
+  };
+}
+
+function startLocalBackendServer() {
+  return new Promise((resolve) => {
+    const server = http.createServer((req, res) => {
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+
+      if (req.method === 'OPTIONS') {
+        res.writeHead(204);
+        res.end();
+        return;
+      }
+
+      if (req.method === 'POST' && req.url === '/api/edit-image') {
+        const chunks = [];
+        req.on('data', (chunk) => chunks.push(chunk));
+        req.on('end', async () => {
+          try {
+            const raw = Buffer.concat(chunks).toString('utf8');
+            const payload = raw ? JSON.parse(raw) : {};
+            const result = await processImageWithLocalBackend(payload);
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify(result));
+          } catch (err) {
+            res.writeHead(500, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ ok: false, error: err.message || 'Image edit failed.' }));
+          }
+        });
+        return;
+      }
+
+      res.writeHead(404, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: false, error: 'Not found' }));
+    });
+
+    server.listen(0, '127.0.0.1', () => {
+      const addr = server.address();
+      localBackendPort = addr && typeof addr === 'object' ? addr.port : null;
+      resolve();
+    });
   });
 }
 
@@ -967,7 +1217,8 @@ if (!gotSingleInstanceLock) {
     }
   });
 
-  app.whenReady().then(() => {
+  app.whenReady().then(async () => {
+    await startLocalBackendServer();
     configureMediaPermissions();
     registerIpcHandlers();
     createWindow();

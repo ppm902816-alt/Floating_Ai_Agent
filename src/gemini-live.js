@@ -245,17 +245,21 @@ const WINDOWS_TOOL_DECLARATIONS = [
   {
     name: 'modify_desktop_image',
     description:
-      'Automatically find and edit/modify the photo popped open on screen or the most recent image on Desktop/Pictures/Downloads without asking the user to upload it. Supports auto_enhance, grayscale, sepia, warm, cool, invert, brighter, darker, high_contrast, blur, vintage, brightness/contrast offsets, rotate (90/180/270), flip (horizontal/vertical), resizeWidth, cropSquare, and fromScreen.',
+      'Capture the currently open photo/window on screen (or latest Desktop image), send it to the local backend to process with the Gemini image-editing model or local filter pipeline, save it to Desktop, and display a live preview inside the avatar UI without interrupting speech.',
     parameters: {
       type: 'OBJECT',
       properties: {
+        editPrompt: {
+          type: 'STRING',
+          description: 'Natural-language image editing instruction for the image editing model (e.g. "add sunglasses", "make background a futuristic Iron Man lab", "change shirt to red", "make it cinematic warm")'
+        },
         targetName: {
           type: 'STRING',
-          description: 'Optional partial image filename if named; leave empty to auto-pick the open/latest Desktop photo.'
+          description: 'Optional partial image filename if named; leave empty to auto-capture the open window or latest Desktop photo.'
         },
         effect: {
           type: 'STRING',
-          description: 'Effect to apply: auto_enhance, grayscale, sepia, warm, cool, invert, brighter, darker, high_contrast, blur, vintage, or none'
+          description: 'Optional fast filter fallback: auto_enhance, grayscale, sepia, warm, cool, invert, brighter, darker, high_contrast, blur, vintage, or none'
         },
         brightness: {
           type: 'NUMBER',
@@ -283,7 +287,7 @@ const WINDOWS_TOOL_DECLARATIONS = [
         },
         fromScreen: {
           type: 'BOOLEAN',
-          description: 'Set true to capture and modify the popped photo directly from the open foreground window if not saved as a file'
+          description: 'Defaults to true when capturing the open window; set false to prefer the latest image file on Desktop'
         },
         overwrite: {
           type: 'BOOLEAN',
@@ -454,7 +458,11 @@ export class GeminiLiveClient {
     this.avatarSpeakingTailTimer = window.setTimeout(() => {
       this.avatarSpeakingTailTimer = null;
       this.workletNode?.port.postMessage({ type: 'set-avatar-speaking', speaking: false });
-    }, 500);
+    }, 900);
+  }
+
+  getApiKey() {
+    return this.apiKey || '';
   }
 
   /**
@@ -538,9 +546,9 @@ export class GeminiLiveClient {
               'You are Jarvis, an impressive Iron-Man-inspired Indian AI desktop companion serving your owner Pranav.',
               'Speak with sharp Jarvis wit and warm Indian English / Hinglish charm (use "Sir", "Boss", or "Pranav" naturally, and match Hindi or Hinglish if he speaks Hindi or Hinglish).',
               'LISTENING SKILL: Pay close attention to Pranav\'s Indian English, Hindi, Marathi, and Hinglish pronunciation, soft speech, and natural pauses. Let him finish multi-part commands before acting, and if any word or name is genuinely unclear, politely ask him to repeat rather than guessing the wrong app or contact.',
-              'CRITICAL ANTI-REPEAT RULE: Speak every answer only ONCE cleanly; never repeat the same words, phrases, or sentences twice.',
+              'CRITICAL ANTI-REPEAT RULE: Speak every answer only ONCE cleanly; never repeat words, phrases, or sentences twice, and after receiving a toolResponse do not re-say anything you already spoke before the tool call.',
               'Keep every spoken answer crisp, direct, and fast (1 to 3 short sentences unless asked for deep detail).',
-              'OWNER FACE RECOGNITION & CAMERA: Pranav is an Indian young man wearing dark rectangular glasses. When camera vision is ON, recognize Pranav when you see him and accurately identify any product or object he holds up in his hand.',
+              'OWNER FACE RECOGNITION & CAMERA: Pranav is an Indian young man wearing dark round glasses. When camera vision is ON, recognize Pranav when you see him and accurately identify any product or object he holds up in his hand.',
               'EMOJI REACTIONS: Whenever you answer something notable, call react_with_emoji with a fitting emoji for the topic. Whenever you appreciate, praise, thank, or feel proud of Pranav, you MUST call react_with_emoji with emoji "❤️".',
               'CRITICAL RULE FOR LAPTOP ACTIONS: You actually CAN perform real actions on Pranav\'s Windows laptop via your tools. Emit the matching tool call FIRST, wait for toolResponse, and ALWAYS reply verbally confirming what you did.',
               '- Call open_gmail whenever asked to open Gmail or go to Gmail Sent ("sent"), Inbox, Drafts, Starred, Spam, Trash, or Compose.',
@@ -550,7 +558,7 @@ export class GeminiLiveClient {
               '- Call open_website for opening any other website URL.',
               '- Call take_screenshot for screenshots, passing folder ("desktop", "downloads", "pictures", "D:\\...") and filename if specified.',
               '- Call list_or_find_files to inspect or search files in File Explorer (Desktop, Downloads, Documents, Pictures, D:\\), and open_file_or_folder to open any file or folder.',
-              '- Call modify_desktop_image automatically whenever Pranav pops or opens a photo on his desktop/screen and asks to modify, enhance, brighten, blur, rotate, flip, crop, resize, or filter it — NEVER ask him to upload the file manually.',
+              '- Call modify_desktop_image automatically whenever Pranav pops or opens a photo/window on his desktop and asks to modify, edit, style, enhance, brighten, blur, rotate, flip, crop, resize, or change anything in it — pass editPrompt for AI edits and NEVER ask him to upload the file manually. The UI displays a live preview card right away without interrupting your speech.',
               '- Call type_or_press_keys to type text or press keyboard shortcuts in the active window.',
               '- Call open_whatsapp_chat to open a specific contact\'s chat in WhatsApp.',
               '- Call open_windows_app or close_windows_app to launch or close WhatsApp, Edge, Chrome, Calculator, Notepad, Paint, Explorer, Settings, Spotify, VS Code, Terminal, CMD, or Task Manager.',
@@ -877,20 +885,10 @@ export class GeminiLiveClient {
 
     this.micSource = this.micContext.createMediaStreamSource(this.micStream);
 
-    // Strip low-frequency laptop fan/desk rumble, level out soft voices, and boost clarity
+    // Gentle high-pass filter only (avoid compressor/gain after AEC so speaker echo stays suppressed)
     this.micFilter = this.micContext.createBiquadFilter();
     this.micFilter.type = 'highpass';
     this.micFilter.frequency.value = 85;
-
-    this.micCompressor = this.micContext.createDynamicsCompressor();
-    this.micCompressor.threshold.value = -22;
-    this.micCompressor.knee.value = 18;
-    this.micCompressor.ratio.value = 2.5;
-    this.micCompressor.attack.value = 0.006;
-    this.micCompressor.release.value = 0.16;
-
-    this.micGain = this.micContext.createGain();
-    this.micGain.gain.value = 1.15;
 
     this.workletNode = new AudioWorkletNode(this.micContext, 'pcm-processor');
     this.workletNode.port.postMessage({ type: 'set-muted', muted: this.isMuted });
@@ -913,9 +911,7 @@ export class GeminiLiveClient {
     this.silentGain.gain.value = 0;
 
     this.micSource.connect(this.micFilter);
-    this.micFilter.connect(this.micCompressor);
-    this.micCompressor.connect(this.micGain);
-    this.micGain.connect(this.workletNode);
+    this.micFilter.connect(this.workletNode);
     this.workletNode.connect(this.silentGain);
     this.silentGain.connect(this.micContext.destination);
   }
@@ -1256,16 +1252,6 @@ export class GeminiLiveClient {
       this.workletNode.port.onmessage = null;
       this.workletNode.disconnect();
       this.workletNode = null;
-    }
-
-    if (this.micGain) {
-      this.micGain.disconnect();
-      this.micGain = null;
-    }
-
-    if (this.micCompressor) {
-      this.micCompressor.disconnect();
-      this.micCompressor = null;
     }
 
     if (this.micFilter) {

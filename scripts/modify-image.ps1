@@ -8,7 +8,10 @@ param(
   [int]$ResizeWidth = 0,
   [switch]$CropSquare,
   [switch]$FromScreen,
-  [switch]$Overwrite
+  [switch]$Overwrite,
+  [switch]$CaptureOnly,
+  [switch]$NoOpen,
+  [int]$ExcludePid = 0
 )
 
 $ErrorActionPreference = "Stop"
@@ -17,7 +20,10 @@ Add-Type -AssemblyName System.Windows.Forms
 
 Add-Type @"
 using System;
+using System.Text;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
+
 public static class WinPhotoApi {
   [StructLayout(LayoutKind.Sequential)]
   public struct RECT {
@@ -26,10 +32,76 @@ public static class WinPhotoApi {
     public int Right;
     public int Bottom;
   }
+
+  public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+
   [DllImport("user32.dll")]
   public static extern IntPtr GetForegroundWindow();
+
   [DllImport("user32.dll")]
   public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
+
+  [DllImport("user32.dll")]
+  public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+
+  [DllImport("user32.dll")]
+  public static extern bool IsWindowVisible(IntPtr hWnd);
+
+  [DllImport("user32.dll")]
+  public static extern bool IsIconic(IntPtr hWnd);
+
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+  public static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
+
+  [DllImport("user32.dll")]
+  public static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+
+  public static RECT FindOpenWindowRect(int excludePid, int screenW, int screenH, int fallbackX, int fallbackY) {
+    RECT best = new RECT { Left = fallbackX, Top = fallbackY, Right = fallbackX + screenW, Bottom = fallbackY + screenH };
+    IntPtr fg = GetForegroundWindow();
+    if (fg != IntPtr.Zero) {
+      uint fgPid = 0;
+      GetWindowThreadProcessId(fg, out fgPid);
+      if (fgPid != (uint)excludePid) {
+        RECT r;
+        if (GetWindowRect(fg, out r)) {
+          int w = r.Right - r.Left;
+          int h = r.Bottom - r.Top;
+          if (w > 280 && h > 220) {
+            return r;
+          }
+        }
+      }
+    }
+
+    bool found = false;
+    EnumWindows(delegate(IntPtr hWnd, IntPtr lParam) {
+      if (!IsWindowVisible(hWnd) || IsIconic(hWnd)) return true;
+      uint pid = 0;
+      GetWindowThreadProcessId(hWnd, out pid);
+      if (excludePid > 0 && pid == (uint)excludePid) return true;
+
+      StringBuilder sb = new StringBuilder(256);
+      GetWindowText(hWnd, sb, sb.Capacity);
+      string title = sb.ToString().Trim();
+      if (string.IsNullOrEmpty(title) || title == "J.A.R.V.I.S." || title == "Program Manager") return true;
+
+      RECT r;
+      if (GetWindowRect(hWnd, out r)) {
+        int w = r.Right - r.Left;
+        int h = r.Bottom - r.Top;
+        if (w > 280 && h > 220 && r.Right > fallbackX && r.Bottom > fallbackY) {
+          best = r;
+          found = true;
+          return false;
+        }
+      }
+      return true;
+    }, IntPtr.Zero);
+
+    if (found) return best;
+    return best;
+  }
 }
 "@
 
@@ -123,33 +195,43 @@ if (-not $FromScreen) {
   }
 }
 
-# Fallback: capture popped image from current foreground window or screen automatically
+# Capture popped open window (excluding Jarvis window) or screen when requested or no file found
 if (-not $sourcePath -or $FromScreen) {
   $usedScreenCapture = $true
   $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-  $capRect = New-Object System.Drawing.Rectangle($bounds.X, $bounds.Y, $bounds.Width, $bounds.Height)
+  $rect = [WinPhotoApi]::FindOpenWindowRect($ExcludePid, $bounds.Width, $bounds.Height, $bounds.X, $bounds.Y)
 
-  $fg = [WinPhotoApi]::GetForegroundWindow()
-  if ($fg -ne [IntPtr]::Zero) {
-    $rect = New-Object WinPhotoApi+RECT
-    if ([WinPhotoApi]::GetWindowRect($fg, [ref]$rect)) {
-      $rw = $rect.Right - $rect.Left
-      $rh = $rect.Bottom - $rect.Top
-      if ($rw -gt 320 -and $rh -gt 280 -and $rw -le $bounds.Width -and $rh -le $bounds.Height) {
-        $capRect = New-Object System.Drawing.Rectangle($rect.Left, $rect.Top, $rw, $rh)
-      }
-    }
+  $left = [Math]::Max($bounds.X, $rect.Left)
+  $top = [Math]::Max($bounds.Y, $rect.Top)
+  $right = [Math]::Min($bounds.X + $bounds.Width, $rect.Right)
+  $bottom = [Math]::Min($bounds.Y + $bounds.Height, $rect.Bottom)
+  $rw = $right - $left
+  $rh = $bottom - $top
+
+  if ($rw -lt 200 -or $rh -lt 160) {
+    $left = $bounds.X; $top = $bounds.Y; $rw = $bounds.Width; $rh = $bounds.Height
   }
 
-  $bmpScreen = New-Object System.Drawing.Bitmap($capRect.Width, $capRect.Height)
+  $bmpScreen = New-Object System.Drawing.Bitmap($rw, $rh)
   $gScreen = [System.Drawing.Graphics]::FromImage($bmpScreen)
-  $gScreen.CopyFromScreen($capRect.Location, [System.Drawing.Point]::Empty, $capRect.Size)
+  $gScreen.CopyFromScreen($left, $top, 0, 0, (New-Object System.Drawing.Size($rw, $rh)))
   $gScreen.Dispose()
 
   $srcStamp = Get-Date -Format "yyyyMMdd_HHmmss"
-  $sourcePath = Join-Path $env:TEMP "jarvis_screen_photo_$srcStamp.png"
+  $sourcePath = Join-Path $env:TEMP "jarvis_open_window_$srcStamp.png"
   $bmpScreen.Save($sourcePath, [System.Drawing.Imaging.ImageFormat]::Png)
   $bmpScreen.Dispose()
+}
+
+if ($CaptureOnly) {
+  $capObj = @{
+    ok = $true
+    inputPath = $sourcePath
+    usedScreenCapture = $usedScreenCapture
+    desktopDir = $desktopFolder
+  }
+  $capObj | ConvertTo-Json -Compress
+  exit 0
 }
 
 # Load bitmap cleanly into memory so file lock is released immediately
@@ -334,8 +416,9 @@ $outW = $workBmp.Width
 $outH = $workBmp.Height
 $workBmp.Dispose()
 
-# Open the modified photo automatically so the user sees it right away
-Start-Process -FilePath $outPath
+if (-not $NoOpen) {
+  Start-Process -FilePath $outPath
+}
 
 $resultObj = @{
   ok = $true

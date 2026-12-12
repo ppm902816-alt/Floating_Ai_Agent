@@ -27,6 +27,11 @@ const reactionLabelEl = document.getElementById('reaction-label');
 const fxBackdrop = document.getElementById('fx-backdrop');
 const rocketLaunchEl = document.getElementById('rocket-launch');
 const cameraPreview = document.getElementById('camera-preview');
+const imagePreviewCard = document.getElementById('image-preview-card');
+const imagePreviewImg = document.getElementById('image-preview-img');
+const imagePreviewCaption = document.getElementById('image-preview-caption');
+const btnClosePreview = document.getElementById('btn-close-preview');
+const btnOpenPreview = document.getElementById('btn-open-preview');
 const gestureBar = document.getElementById('gesture-bar');
 const chatForm = document.getElementById('chat-form');
 const chatInput = document.getElementById('chat-input');
@@ -70,6 +75,8 @@ let toastTimer = null;
 let reactionTimer = null;
 let glossyTimer = null;
 let rocketTimer = null;
+let previewTimer = null;
+let lastEditedImagePath = '';
 let turnTranscriptBuffer = '';
 let turnHadExplicitEmoji = false;
 let speakingGestureTimer = null;
@@ -109,6 +116,23 @@ let lastFloatSentY = null;
 let hoverRafId = null;
 let pendingHoverX = 0;
 let pendingHoverY = 0;
+
+function showImagePreview(dataUrl, outputPath, caption = 'Edited ready') {
+  if (!dataUrl || !imagePreviewCard || !imagePreviewImg) return;
+  if (previewTimer) {
+    clearTimeout(previewTimer);
+    previewTimer = null;
+  }
+  lastEditedImagePath = outputPath || '';
+  imagePreviewImg.src = dataUrl;
+  imagePreviewCaption.textContent = caption || 'Edited ready';
+  imagePreviewCard.classList.remove('hidden');
+
+  previewTimer = setTimeout(() => {
+    imagePreviewCard.classList.add('hidden');
+    previewTimer = null;
+  }, 18000);
+}
 
 function showToast(message, durationMs = 4500, isInfo = false) {
   if (toastTimer) {
@@ -324,16 +348,17 @@ function updateHoverState(clientX, clientY) {
   const overPill = appEl.classList.contains('is-hovered') && isPointInsideElement(clientX, clientY, controlPill);
   const overChat = isPointInsideElement(clientX, clientY, chatForm);
   const overBanner = isPointInsideElement(clientX, clientY, fallbackBanner);
+  const overPreview = isPointInsideElement(clientX, clientY, imagePreviewCard);
   const overAvatar = hitTestAvatar(clientX, clientY);
 
   appEl.classList.toggle('is-avatar-hovered', overAvatar);
 
-  if (overAvatar || overPill || overBanner) {
+  if (overAvatar || overPill || overBanner || overPreview) {
     appEl.classList.add('is-hovered');
     setMousePassThrough(false);
   } else {
     appEl.classList.remove('is-hovered');
-    setMousePassThrough(!(overChat || chatFocused));
+    setMousePassThrough(!(overChat || chatFocused || overPreview));
   }
 }
 
@@ -1302,6 +1327,9 @@ const geminiClient = new GeminiLiveClient({
 
     if (!head?.isStreaming) return;
 
+    // Immediately engage speaker mic gate on first chunk before playback starts to prevent voice echo
+    geminiClient.setAvatarSpeaking(true);
+
     if (!hasStartedUtteranceStream) {
       prebufferChunks.push(float32Samples);
       prebufferSampleRate = sampleRate;
@@ -1371,6 +1399,78 @@ const geminiClient = new GeminiLiveClient({
       }
     }
 
+    if (call.name === 'modify_desktop_image') {
+      try {
+        const apiKey = geminiClient.getApiKey() || (localStorage.getItem(API_KEY_STORAGE_KEY) || '').trim();
+        const backendUrl = window.electronAPI?.getBackendUrl ? await window.electronAPI.getBackendUrl() : '';
+
+        // 1. Capture the open foreground window (or targeted desktop photo)
+        const captured = await window.electronAPI.runWindowsTask('capture_open_window', {
+          targetName: call.args?.targetName,
+          fromScreen: call.args?.fromScreen
+        });
+        if (!captured?.ok) {
+          return { ok: false, error: captured?.error || 'Could not capture open window.' };
+        }
+
+        // 2. Send captured image + edit instruction to local backend HTTP service
+        let edited = null;
+        if (backendUrl) {
+          const resp = await fetch(`${backendUrl}/api/edit-image`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              ...call.args,
+              inputPath: captured.inputPath,
+              imageBase64: captured.imageBase64,
+              mimeType: captured.mimeType || 'image/png',
+              apiKey
+            })
+          });
+          edited = await resp.json();
+        } else {
+          edited = await window.electronAPI.runWindowsTask('modify_desktop_image', {
+            ...call.args,
+            inputPath: captured.inputPath,
+            imageBase64: captured.imageBase64,
+            mimeType: captured.mimeType || 'image/png',
+            apiKey
+          });
+        }
+
+        if (edited?.ok) {
+          // 3. Display UI preview immediately without interrupting Jarvis's live audio stream
+          triggerGlossyRocketFx(true, 2600);
+          showReactionEmoji('🎨', 'Edited!', 3000);
+          if (edited.previewDataUrl) {
+            showImagePreview(
+              edited.previewDataUrl,
+              edited.outputPath,
+              edited.modelUsed === 'local-image-processor' ? 'Local filter' : 'AI Edited'
+            );
+          }
+          if (edited.message) {
+            showToast(edited.message, 3200, true);
+          }
+          // Omit giant base64 previewDataUrl when replying to Gemini Live WebSocket
+          return {
+            ok: true,
+            inputPath: edited.inputPath,
+            outputPath: edited.outputPath,
+            modelUsed: edited.modelUsed,
+            effectsApplied: edited.effectsApplied,
+            message: edited.message
+          };
+        }
+
+        if (edited?.error) showToast(edited.error, 4000, false);
+        return edited || { ok: false, error: 'Image edit failed.' };
+      } catch (err) {
+        showToast(err.message || 'Image edit failed.', 4000, false);
+        return { ok: false, error: err.message || 'Image edit failed.' };
+      }
+    }
+
     if (!window.electronAPI?.runWindowsTask) {
       return { ok: false, error: 'Windows task bridge unavailable.' };
     }
@@ -1384,8 +1484,6 @@ const geminiClient = new GeminiLiveClient({
       else if (call.name === 'play_youtube_video') showReactionEmoji('🎬', 'Playing', 2600);
       else if (call.name === 'list_or_find_files' || call.name === 'open_file_or_folder') {
         showReactionEmoji('🔍', 'Found!', 2600);
-      } else if (call.name === 'modify_desktop_image') {
-        showReactionEmoji('🎨', 'Modified!', 3000);
       }
 
       if (result.message) {
@@ -1797,6 +1895,20 @@ function registerEventListeners() {
   chatInput.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') {
       chatInput.blur();
+    }
+  });
+
+  btnClosePreview?.addEventListener('click', () => {
+    if (previewTimer) {
+      clearTimeout(previewTimer);
+      previewTimer = null;
+    }
+    imagePreviewCard?.classList.add('hidden');
+  });
+
+  btnOpenPreview?.addEventListener('click', () => {
+    if (lastEditedImagePath && window.electronAPI?.runWindowsTask) {
+      window.electronAPI.runWindowsTask('open_file_or_folder', { target: lastEditedImagePath });
     }
   });
 

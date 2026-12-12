@@ -193,6 +193,112 @@ body {
   z-index: 21;
 }
 
+/* Edited Image UI Preview Card (shown without interrupting avatar audio stream) */
+.image-preview-card {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  width: 118px;
+  padding: 5px;
+  border-radius: 10px;
+  background: rgba(9, 14, 28, 0.94);
+  border: 1px solid rgba(34, 211, 238, 0.52);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55), 0 0 14px rgba(34, 211, 238, 0.22);
+  z-index: 23;
+  pointer-events: auto;
+  animation: preview-card-in 0.24s ease-out;
+}
+
+.image-preview-card.hidden {
+  display: none;
+}
+
+@keyframes preview-card-in {
+  0% {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.92);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.image-preview-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 4px;
+}
+
+.image-preview-badge {
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+  color: #67e8f9;
+  text-transform: uppercase;
+}
+
+.image-preview-close {
+  border: none;
+  background: rgba(255, 255, 255, 0.1);
+  color: #e2e8f0;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.image-preview-close:hover {
+  background: rgba(239, 68, 68, 0.65);
+}
+
+.image-preview-img {
+  display: block;
+  width: 100%;
+  height: 76px;
+  object-fit: cover;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: #020617;
+}
+
+.image-preview-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  margin-top: 4px;
+}
+
+.image-preview-caption {
+  flex: 1;
+  min-width: 0;
+  font-size: 9px;
+  color: #cbd5e1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.image-preview-open {
+  border: none;
+  border-radius: 999px;
+  padding: 2px 6px;
+  font-size: 9px;
+  font-weight: 600;
+  background: linear-gradient(135deg, #06b6d4, #22d3ee);
+  color: #082f49;
+  cursor: pointer;
+}
+
+.image-preview-open:hover {
+  background: linear-gradient(135deg, #f59e0b, #fbbf24);
+  color: #451a03;
+}
+
 .avatar-container {
   position: absolute;
   inset: 0 0 60px 0;

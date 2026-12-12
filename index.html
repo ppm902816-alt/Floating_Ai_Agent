@@ -49,6 +49,19 @@
       <!-- Small webcam PIP preview when camera vision is active -->
       <video id="camera-preview" class="camera-preview hidden" autoplay muted playsinline></video>
 
+      <!-- Live Edited Image Preview Card (updates asynchronously without interrupting speech) -->
+      <div id="image-preview-card" class="image-preview-card hidden" role="region" aria-label="Edited Image Preview">
+        <div class="image-preview-header">
+          <span class="image-preview-badge">Edited Photo</span>
+          <button id="btn-close-preview" class="image-preview-close" type="button" title="Close preview">×</button>
+        </div>
+        <img id="image-preview-img" class="image-preview-img" alt="Edited image preview" />
+        <div class="image-preview-footer">
+          <span id="image-preview-caption" class="image-preview-caption">Ready</span>
+          <button id="btn-open-preview" class="image-preview-open" type="button" title="Open saved image">Open</button>
+        </div>
+      </div>
+
       <!-- Transparent WebGL canvas container for TalkingHead -->
       <div id="avatar-container" class="avatar-container"></div>
 
