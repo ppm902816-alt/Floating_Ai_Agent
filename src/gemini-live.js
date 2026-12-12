@@ -1,0 +1,1333 @@
+import pcmProcessorUrl from './pcm-processor.js?url';
+
+const GEMINI_LIVE_WS_ENDPOINT =
+  'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent';
+const GEMINI_MODELS_REST_ENDPOINT =
+  'https://generativelanguage.googleapis.com/v1beta/models';
+const DEFAULT_LIVE_MODEL = 'models/gemini-2.5-flash-native-audio-preview-12-2025';
+
+const WINDOWS_TOOL_DECLARATIONS = [
+  {
+    name: 'take_screenshot',
+    description:
+      'Physically capture a full-resolution screenshot of the user\'s Windows screen and save it as a PNG file in a tailored folder and/or filename.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        folder: {
+          type: 'STRING',
+          description: 'Optional destination folder: "desktop", "downloads", "documents", "pictures", or a full Windows folder path like "D:\\MyShots". Defaults to Desktop\\JarvisScreenshots.'
+        },
+        filename: {
+          type: 'STRING',
+          description: 'Optional custom filename (e.g. "report.png" or "code_error").'
+        },
+        showInFolder: {
+          type: 'BOOLEAN',
+          description: 'Set true to highlight the saved screenshot file in File Explorer immediately.'
+        }
+      }
+    }
+  },
+  {
+    name: 'search_in_chrome',
+    description:
+      'Physically open or focus Google Chrome, click/focus the Chrome search/address bar, type a search query or URL, and press Enter. Use this whenever the user asks to search on Google or type in Chrome.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        query: {
+          type: 'STRING',
+          description: 'The search text or URL to type into the Google Chrome search bar.'
+        }
+      },
+      required: ['query']
+    }
+  },
+  {
+    name: 'play_youtube_video',
+    description:
+      'ONLY use when the user explicitly asks to play or open a YouTube video or music video. Directly opens and plays the top matching video on YouTube.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        query: {
+          type: 'STRING',
+          description: 'Video title or song to play directly on YouTube.'
+        }
+      },
+      required: ['query']
+    }
+  },
+  {
+    name: 'open_website',
+    description:
+      'Open any specific website URL in the user\'s default browser (e.g. "https://github.com", "chatgpt.com", "wikipedia.org"). Do NOT route general web searches to YouTube.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        url: {
+          type: 'STRING',
+          description: 'Website domain or full URL to open.'
+        }
+      },
+      required: ['url']
+    }
+  },
+  {
+    name: 'open_gmail',
+    description:
+      'Physically open Gmail in the browser and navigate directly to a specific Gmail folder/tab such as "sent", "inbox", "drafts", "starred", "spam", "trash", or "compose". Always use this when asked to open Gmail or go to Sent.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        section: {
+          type: 'STRING',
+          description: 'Gmail folder/section: "sent", "inbox", "drafts", "starred", "spam", "trash", or "compose".'
+        }
+      },
+      required: ['section']
+    }
+  },
+  {
+    name: 'toggle_camera',
+    description:
+      'Turn the user\'s laptop webcam ON or OFF so Jarvis can recognize the user\'s face and inspect physical products or objects held in front of the camera.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        enabled: {
+          type: 'BOOLEAN',
+          description: 'true to turn on the webcam, false to turn it off and return to screen watching.'
+        }
+      },
+      required: ['enabled']
+    }
+  },
+  {
+    name: 'react_with_emoji',
+    description:
+      'Display a fitting emoji reaction bubble on Jarvis\'s HUD and animate Jarvis\'s facial expression. ALWAYS call with emoji "❤️" when appreciating, praising, thanking, or encouraging the user.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        emoji: {
+          type: 'STRING',
+          description: 'A single fitting emoji, e.g. "❤️" for appreciation, "🚀" for success, "📸" for screenshot, "🎵" for music, "😂" for humor, "🤔" for thinking, "👍" for agreement.'
+        },
+        label: {
+          type: 'STRING',
+          description: 'Optional short 2-4 word reaction label.'
+        }
+      },
+      required: ['emoji']
+    }
+  },
+  {
+    name: 'open_windows_app',
+    description:
+      'Physically launch any Windows application on the user\'s laptop (whatsapp, edge, chrome, calculator, notepad, paint, explorer, settings, spotify, vscode, terminal, cmd, task_manager, etc.).',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        app: {
+          type: 'STRING',
+          description: 'Name of the Windows app to launch.'
+        }
+      },
+      required: ['app']
+    }
+  },
+  {
+    name: 'close_windows_app',
+    description:
+      'Physically close/exit a running Windows application (whatsapp, edge, chrome, calculator, notepad, paint, spotify, vscode, terminal, task_manager, vlc, discord, telegram, etc.).',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        app: {
+          type: 'STRING',
+          description: 'Name of the running Windows app to close.'
+        }
+      },
+      required: ['app']
+    }
+  },
+  {
+    name: 'open_whatsapp_chat',
+    description:
+      'Physically open WhatsApp Desktop on Windows, search for a contact name, and open their chat box (optionally pre-filling a message).',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        contact: {
+          type: 'STRING',
+          description: 'Contact or group name to open in WhatsApp.'
+        },
+        message: {
+          type: 'STRING',
+          description: 'Optional text to paste into the opened WhatsApp chat box.'
+        }
+      },
+      required: ['contact']
+    }
+  },
+  {
+    name: 'list_or_find_files',
+    description:
+      'List or search files and folders in File Explorer locations (desktop, downloads, documents, pictures, D:\\, C:\\, or any Windows folder path).',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        location: {
+          type: 'STRING',
+          description: 'Folder alias ("desktop", "downloads", "documents", "pictures", "D:\\") or full folder path.'
+        },
+        query: {
+          type: 'STRING',
+          description: 'Optional filename or folder name keyword to search for.'
+        }
+      }
+    }
+  },
+  {
+    name: 'open_file_or_folder',
+    description:
+      'Physically open a file or folder in Windows File Explorer (e.g. "downloads", "D:\\DSA practice", "resume.pdf", or any file/folder name or path).',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        target: {
+          type: 'STRING',
+          description: 'Folder alias, full Windows path, or file/folder name to open.'
+        }
+      },
+      required: ['target']
+    }
+  },
+  {
+    name: 'type_or_press_keys',
+    description:
+      'Physically type text and/or press a keyboard shortcut (enter, tab, esc, ctrl+c, ctrl+v, ctrl+a, ctrl+s, ctrl+t, ctrl+l, ctrl+f, alt+tab) into the currently focused Windows window.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        text: {
+          type: 'STRING',
+          description: 'Optional text to type into the active focused input.'
+        },
+        shortcut: {
+          type: 'STRING',
+          description: 'Optional shortcut key to press.'
+        },
+        pressEnter: {
+          type: 'BOOLEAN',
+          description: 'Set true to press Enter after typing.'
+        }
+      }
+    }
+  },
+  {
+    name: 'control_media',
+    description:
+      'Physically control Windows media playback or system volume (play_pause, next, previous, volume_up, volume_down, mute).',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        action: {
+          type: 'STRING',
+          description: 'One of: play_pause, next, previous, volume_up, volume_down, mute'
+        }
+      },
+      required: ['action']
+    }
+  },
+  {
+    name: 'modify_desktop_image',
+    description:
+      'Automatically find and edit/modify the photo popped open on screen or the most recent image on Desktop/Pictures/Downloads without asking the user to upload it. Supports auto_enhance, grayscale, sepia, warm, cool, invert, brighter, darker, high_contrast, blur, vintage, brightness/contrast offsets, rotate (90/180/270), flip (horizontal/vertical), resizeWidth, cropSquare, and fromScreen.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        targetName: {
+          type: 'STRING',
+          description: 'Optional partial image filename if named; leave empty to auto-pick the open/latest Desktop photo.'
+        },
+        effect: {
+          type: 'STRING',
+          description: 'Effect to apply: auto_enhance, grayscale, sepia, warm, cool, invert, brighter, darker, high_contrast, blur, vintage, or none'
+        },
+        brightness: {
+          type: 'NUMBER',
+          description: 'Optional brightness delta (-100 to 100)'
+        },
+        contrast: {
+          type: 'NUMBER',
+          description: 'Optional contrast delta (-100 to 100)'
+        },
+        rotate: {
+          type: 'INTEGER',
+          description: 'Optional rotation degrees: 90, 180, or 270'
+        },
+        flip: {
+          type: 'STRING',
+          description: 'Optional flip: horizontal, vertical, or none'
+        },
+        resizeWidth: {
+          type: 'INTEGER',
+          description: 'Optional target pixel width keeping aspect ratio'
+        },
+        cropSquare: {
+          type: 'BOOLEAN',
+          description: 'Set true to center-crop to a square'
+        },
+        fromScreen: {
+          type: 'BOOLEAN',
+          description: 'Set true to capture and modify the popped photo directly from the open foreground window if not saved as a file'
+        },
+        overwrite: {
+          type: 'BOOLEAN',
+          description: 'Set true only if explicitly asked to overwrite the original file instead of saving a modified copy'
+        }
+      }
+    }
+  },
+  {
+    name: 'get_system_info',
+    description: 'Get the user\'s real local time, Windows version, screen resolution, and memory usage.'
+  }
+];
+
+/**
+ * Query v1beta ListModels for the active bidiGenerateContent model enabled on this API key.
+ */
+async function resolveLiveModel(apiKey) {
+  try {
+    const res = await fetch(
+      `${GEMINI_MODELS_REST_ENDPOINT}?key=${encodeURIComponent(apiKey)}`
+    );
+    const data = await res.json();
+
+    if (!res.ok) {
+      const apiErr = data?.error?.message || `HTTP ${res.status}`;
+      throw new Error(`API key check failed: ${apiErr}`);
+    }
+
+    const models = Array.isArray(data?.models) ? data.models : [];
+    const bidiModels = models.filter(
+      (m) =>
+        Array.isArray(m.supportedGenerationMethods) &&
+        m.supportedGenerationMethods.includes('bidiGenerateContent')
+    );
+
+    if (bidiModels.length === 0) {
+      return DEFAULT_LIVE_MODEL;
+    }
+
+    const preferred =
+      bidiModels.find((m) => m.name === DEFAULT_LIVE_MODEL) ||
+      bidiModels.find((m) => m.name.includes('gemini-2.5-flash-native-audio')) ||
+      bidiModels.find((m) => m.name.includes('native-audio')) ||
+      bidiModels.find((m) => m.name.includes('live')) ||
+      bidiModels[0];
+
+    return preferred.name;
+  } catch (err) {
+    if (err.message && err.message.startsWith('API key check failed:')) {
+      throw err;
+    }
+    return DEFAULT_LIVE_MODEL;
+  }
+}
+
+/**
+ * Decode a Base64-encoded 16-bit little-endian PCM buffer into a normalized Float32Array.
+ */
+function base64Pcm16ToFloat32(base64) {
+  const binary = atob(base64);
+  const byteLength = binary.length;
+  const bytes = new Uint8Array(byteLength);
+  for (let i = 0; i < byteLength; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+
+  const sampleCount = Math.floor(byteLength / 2);
+  const float32 = new Float32Array(sampleCount);
+  const view = new DataView(bytes.buffer);
+
+  for (let i = 0; i < sampleCount; i += 1) {
+    const int16 = view.getInt16(i * 2, true);
+    float32[i] = int16 < 0 ? int16 / 32768 : int16 / 32767;
+  }
+
+  return float32;
+}
+
+/**
+ * Parse sample rate from MIME type like "audio/pcm;rate=24000", defaulting to 24000.
+ */
+function parseSampleRate(mimeType, fallback = 24000) {
+  if (!mimeType) return fallback;
+  const match = /rate=(\d+)/i.exec(mimeType);
+  return match ? Number(match[1]) : fallback;
+}
+
+export class GeminiLiveClient {
+  /**
+   * @param {object} callbacks
+   * @param {(status: string, detail?: string) => void} [callbacks.onStatusChange]
+   * @param {(samples: Float32Array, sampleRate: number) => void} [callbacks.onAudio]
+   * @param {() => void} [callbacks.onInterrupt]
+   * @param {() => void} [callbacks.onTurnComplete]
+   * @param {(call: { id: string, name: string, args: object }) => Promise<object>} [callbacks.onToolCall]
+   * @param {(active: boolean) => void} [callbacks.onScreenShareChange]
+   * @param {(message: string) => void} [callbacks.onError]
+   */
+  constructor(callbacks = {}) {
+    this.callbacks = callbacks;
+
+    this.ws = null;
+    this.setupComplete = false;
+    this.isConnecting = false;
+    this.isReconnecting = false;
+    this.intentionalDisconnect = false;
+    this.isMuted = false;
+    this.avatarSpeakingTailTimer = null;
+
+    this.apiKey = null;
+    this.resolvedModel = null;
+    this.resumptionHandle = null;
+    this.useLowLatencyTuning = true;
+    this.reconnectTimer = null;
+    this.reconnectAttempts = 0;
+
+    this.micStream = null;
+    this.micContext = null;
+    this.workletNode = null;
+    this.micSource = null;
+    this.silentGain = null;
+
+    this.screenStream = null;
+    this.screenVideo = null;
+    this.screenCanvas = null;
+    this.screenCtx = null;
+    this.screenTimer = null;
+    this.isEncodingFrame = false;
+
+    this.cameraEnabled = false;
+    this.cameraStream = null;
+    this.cameraVideo = null;
+    this.cameraCanvas = null;
+    this.cameraCtx = null;
+    this.cameraTimer = null;
+    this.isEncodingCameraFrame = false;
+    this.ownerFaceSent = false;
+  }
+
+  emitStatus(status, detail = '') {
+    this.callbacks.onStatusChange?.(status, detail);
+  }
+
+  emitError(message) {
+    console.error('[GeminiLive]', message);
+    this.callbacks.onError?.(message);
+  }
+
+  setMuted(muted) {
+    this.isMuted = Boolean(muted);
+    if (this.workletNode) {
+      this.workletNode.port.postMessage({ type: 'set-muted', muted: this.isMuted });
+    }
+  }
+
+  setAvatarSpeaking(speaking) {
+    if (this.avatarSpeakingTailTimer !== null) {
+      clearTimeout(this.avatarSpeakingTailTimer);
+      this.avatarSpeakingTailTimer = null;
+    }
+
+    if (speaking) {
+      this.workletNode?.port.postMessage({ type: 'set-avatar-speaking', speaking: true });
+      return;
+    }
+
+    this.avatarSpeakingTailTimer = window.setTimeout(() => {
+      this.avatarSpeakingTailTimer = null;
+      this.workletNode?.port.postMessage({ type: 'set-avatar-speaking', speaking: false });
+    }, 500);
+  }
+
+  /**
+   * Connect to Gemini Live WebSocket and start microphone + screen streaming.
+   * @param {string} apiKey
+   */
+  async connect(apiKey) {
+    const trimmedKey = (apiKey || '').trim();
+    if (!trimmedKey) {
+      throw new Error('Please enter a valid Gemini API key first.');
+    }
+
+    if (this.ws || this.isConnecting) {
+      return;
+    }
+
+    this.intentionalDisconnect = false;
+    this.isReconnecting = false;
+    this.resumptionHandle = null;
+    this.reconnectAttempts = 0;
+    this.useLowLatencyTuning = true;
+    this.apiKey = trimmedKey;
+    this.isConnecting = true;
+    this.setupComplete = false;
+    this.emitStatus('connecting', 'Starting capture & connecting...');
+
+    try {
+      const modelName = await resolveLiveModel(trimmedKey);
+      this.resolvedModel = modelName;
+
+      await Promise.all([
+        this.startMicrophoneCapture(),
+        this.startScreenCapture()
+      ]);
+
+      try {
+        await this.openWebSocket(trimmedKey, modelName, true);
+      } catch (err) {
+        // Fallback if an older preview model rejects low-latency thinkingConfig/realtimeInputConfig
+        if (/thinkingConfig|realtimeInputConfig|contextWindowCompression|sessionResumption|outputAudioTranscription|inputAudioTranscription|Invalid JSON/i.test(err.message || '')) {
+          this.useLowLatencyTuning = false;
+          await this.openWebSocket(trimmedKey, modelName, false);
+        } else {
+          throw err;
+        }
+      }
+    } catch (err) {
+      this.isConnecting = false;
+      this.cleanupMedia();
+      this.closeWebSocket();
+      this.emitStatus('disconnected', err.message || 'Connection failed');
+      throw err;
+    }
+  }
+
+  buildSetupPayload(modelName, useLowLatencyTuning) {
+    const generationConfig = {
+      responseModalities: ['AUDIO'],
+      speechConfig: {
+        voiceConfig: {
+          prebuiltVoiceConfig: {
+            voiceName: 'Puck'
+          }
+        }
+      }
+    };
+
+    if (useLowLatencyTuning) {
+      generationConfig.thinkingConfig = {
+        thinkingBudget: 0
+      };
+    }
+
+    const setup = {
+      model: modelName,
+      generationConfig,
+      systemInstruction: {
+        parts: [
+          {
+            text: [
+              'You are Jarvis, an impressive Iron-Man-inspired Indian AI desktop companion serving your owner Pranav.',
+              'Speak with sharp Jarvis wit and warm Indian English / Hinglish charm (use "Sir", "Boss", or "Pranav" naturally, and match Hindi or Hinglish if he speaks Hindi or Hinglish).',
+              'LISTENING SKILL: Pay close attention to Pranav\'s Indian English, Hindi, Marathi, and Hinglish pronunciation, soft speech, and natural pauses. Let him finish multi-part commands before acting, and if any word or name is genuinely unclear, politely ask him to repeat rather than guessing the wrong app or contact.',
+              'CRITICAL ANTI-REPEAT RULE: Speak every answer only ONCE cleanly; never repeat the same words, phrases, or sentences twice.',
+              'Keep every spoken answer crisp, direct, and fast (1 to 3 short sentences unless asked for deep detail).',
+              'OWNER FACE RECOGNITION & CAMERA: Pranav is an Indian young man wearing dark rectangular glasses. When camera vision is ON, recognize Pranav when you see him and accurately identify any product or object he holds up in his hand.',
+              'EMOJI REACTIONS: Whenever you answer something notable, call react_with_emoji with a fitting emoji for the topic. Whenever you appreciate, praise, thank, or feel proud of Pranav, you MUST call react_with_emoji with emoji "❤️".',
+              'CRITICAL RULE FOR LAPTOP ACTIONS: You actually CAN perform real actions on Pranav\'s Windows laptop via your tools. Emit the matching tool call FIRST, wait for toolResponse, and ALWAYS reply verbally confirming what you did.',
+              '- Call open_gmail whenever asked to open Gmail or go to Gmail Sent ("sent"), Inbox, Drafts, Starred, Spam, Trash, or Compose.',
+              '- Call toggle_camera({ enabled: true/false }) whenever asked to turn on/off the camera or look at something in Pranav\'s hand.',
+              '- Call search_in_chrome whenever asked to search on Google, search in Chrome, or type in the Google Chrome search bar.',
+              '- Call play_youtube_video ONLY when asked to play or open a YouTube video.',
+              '- Call open_website for opening any other website URL.',
+              '- Call take_screenshot for screenshots, passing folder ("desktop", "downloads", "pictures", "D:\\...") and filename if specified.',
+              '- Call list_or_find_files to inspect or search files in File Explorer (Desktop, Downloads, Documents, Pictures, D:\\), and open_file_or_folder to open any file or folder.',
+              '- Call modify_desktop_image automatically whenever Pranav pops or opens a photo on his desktop/screen and asks to modify, enhance, brighten, blur, rotate, flip, crop, resize, or filter it — NEVER ask him to upload the file manually.',
+              '- Call type_or_press_keys to type text or press keyboard shortcuts in the active window.',
+              '- Call open_whatsapp_chat to open a specific contact\'s chat in WhatsApp.',
+              '- Call open_windows_app or close_windows_app to launch or close WhatsApp, Edge, Chrome, Calculator, Notepad, Paint, Explorer, Settings, Spotify, VS Code, Terminal, CMD, or Task Manager.',
+              '- Call control_media for play/pause, next/previous track, volume up/down, or mute.',
+              '- Call get_system_info for local time, screen size, or system memory.'
+            ].join(' ')
+          }
+        ]
+      },
+      tools: [
+        {
+          functionDeclarations: WINDOWS_TOOL_DECLARATIONS
+        }
+      ]
+    };
+
+    if (useLowLatencyTuning) {
+      setup.inputAudioTranscription = {};
+      setup.outputAudioTranscription = {};
+      setup.realtimeInputConfig = {
+        automaticActivityDetection: {
+          startOfSpeechSensitivity: 'START_SENSITIVITY_HIGH',
+          endOfSpeechSensitivity: 'END_SENSITIVITY_LOW',
+          prefixPaddingMs: 300,
+          silenceDurationMs: 650
+        }
+      };
+      setup.contextWindowCompression = {
+        slidingWindow: {}
+      };
+      setup.sessionResumption = this.resumptionHandle
+        ? { handle: this.resumptionHandle }
+        : {};
+    }
+
+    return { setup };
+  }
+
+  openWebSocket(apiKey, modelName = DEFAULT_LIVE_MODEL, useLowLatencyTuning = true) {
+    return new Promise((resolve, reject) => {
+      const url = `${GEMINI_LIVE_WS_ENDPOINT}?key=${encodeURIComponent(apiKey)}`;
+      const ws = new WebSocket(url);
+      this.ws = ws;
+
+      let settled = false;
+
+      ws.addEventListener('open', () => {
+        ws.send(JSON.stringify(this.buildSetupPayload(modelName, useLowLatencyTuning)));
+      });
+
+      ws.addEventListener('message', async (event) => {
+        try {
+          let rawText;
+          if (typeof event.data === 'string') {
+            rawText = event.data;
+          } else if (event.data instanceof Blob) {
+            rawText = await event.data.text();
+          } else if (event.data instanceof ArrayBuffer) {
+            rawText = new TextDecoder().decode(event.data);
+          } else {
+            return;
+          }
+
+          const message = JSON.parse(rawText);
+
+          if (message.setupComplete && !this.setupComplete) {
+            const wasResumed = this.isReconnecting;
+            this.setupComplete = true;
+            this.isConnecting = false;
+            this.isReconnecting = false;
+            this.reconnectAttempts = 0;
+            this.emitStatus('connected', wasResumed ? 'resumed' : 'Live session active');
+            // Send an initial screen frame immediately so Aarav sees the screen right away
+            this.captureAndSendScreenFrame();
+            if (!settled) {
+              settled = true;
+              resolve();
+            }
+            return;
+          }
+
+          await this.handleServerMessage(message);
+        } catch (err) {
+          this.emitError(`Failed to parse server message: ${err.message}`);
+        }
+      });
+
+      ws.addEventListener('error', () => {
+        const errorMsg = 'WebSocket error connecting to Gemini Live API.';
+        if (!settled) {
+          settled = true;
+          reject(new Error(errorMsg));
+        } else if (!ws._suppressCloseReconnect && !this.intentionalDisconnect) {
+          console.warn('[GeminiLive]', errorMsg);
+        }
+      });
+
+      ws.addEventListener('close', (event) => {
+        const reason = event.reason || `Code ${event.code}`;
+        this.ws = null;
+        this.setupComplete = false;
+        this.isConnecting = false;
+
+        if (ws._suppressCloseReconnect || this.intentionalDisconnect) {
+          if (!settled) {
+            settled = true;
+            resolve();
+          }
+          return;
+        }
+
+        if (!settled) {
+          settled = true;
+          reject(new Error(`WebSocket closed before setup completed (${reason})`));
+          return;
+        }
+
+        // Auto-reconnect seamlessly on Gemini Live 2-min/15-min/idle timeouts
+        console.info(`[GeminiLive] Session closed (${reason}); reconnecting seamlessly...`);
+        this.scheduleReconnect(300);
+      });
+    });
+  }
+
+  scheduleReconnect(delayMs = 300) {
+    if (this.intentionalDisconnect || this.reconnectTimer !== null) {
+      return;
+    }
+
+    this.reconnectTimer = window.setTimeout(() => {
+      this.reconnectTimer = null;
+      this.reconnectNow();
+    }, delayMs);
+  }
+
+  async reconnectNow() {
+    if (this.intentionalDisconnect || !this.apiKey || !this.resolvedModel) {
+      return;
+    }
+
+    if (this.reconnectAttempts >= 6) {
+      this.isReconnecting = false;
+      this.cleanupMedia();
+      this.closeWebSocket();
+      this.emitStatus('disconnected', 'Session timed out after multiple reconnect attempts.');
+      return;
+    }
+
+    this.reconnectAttempts += 1;
+    this.isReconnecting = true;
+    this.emitStatus('reconnecting', 'Refreshing live session...');
+
+    if (this.ws) {
+      try {
+        this.ws._suppressCloseReconnect = true;
+        this.ws.close(1000, 'Resuming session');
+      } catch {
+        // Ignore close errors
+      }
+      this.ws = null;
+    }
+    this.setupComplete = false;
+
+    try {
+      await this.openWebSocket(this.apiKey, this.resolvedModel, this.useLowLatencyTuning);
+    } catch (err) {
+      console.warn('[GeminiLive] Reconnect attempt failed:', err.message);
+      // If stored resumption handle expired/invalid, clear it so next try opens a clean session
+      if (this.resumptionHandle) {
+        this.resumptionHandle = null;
+      }
+      const backoff = Math.min(4000, 400 * this.reconnectAttempts);
+      this.scheduleReconnect(backoff);
+    }
+  }
+
+  async handleServerMessage(message) {
+    if (message.sessionResumptionUpdate) {
+      const upd = message.sessionResumptionUpdate;
+      if (upd.resumable && upd.newHandle) {
+        this.resumptionHandle = upd.newHandle;
+      }
+    }
+
+    if (message.goAway) {
+      console.info('[GeminiLive] Server goAway received; rotating WebSocket cleanly...');
+      this.scheduleReconnect(50);
+      return;
+    }
+
+    if (message.toolCall && Array.isArray(message.toolCall.functionCalls)) {
+      console.info('[GeminiLive] Executing toolCall:', message.toolCall.functionCalls);
+      await this.handleToolCalls(message.toolCall.functionCalls);
+      return;
+    }
+
+    const serverContent = message.serverContent;
+    if (!serverContent) return;
+
+    if (serverContent.interrupted === true) {
+      this.callbacks.onInterrupt?.();
+      return;
+    }
+
+    if (serverContent.outputTranscription?.text) {
+      this.callbacks.onTranscript?.(serverContent.outputTranscription.text);
+    }
+
+    const parts = serverContent.modelTurn?.parts;
+    if (Array.isArray(parts)) {
+      const inlineCalls = [];
+      for (const part of parts) {
+        if (part.functionCall) {
+          inlineCalls.push(part.functionCall);
+        }
+        const inlineData = part.inlineData;
+        if (
+          inlineData &&
+          typeof inlineData.mimeType === 'string' &&
+          inlineData.mimeType.startsWith('audio/pcm') &&
+          typeof inlineData.data === 'string'
+        ) {
+          const sampleRate = parseSampleRate(inlineData.mimeType, 24000);
+          const float32Samples = base64Pcm16ToFloat32(inlineData.data);
+          this.callbacks.onAudio?.(float32Samples, sampleRate);
+        }
+      }
+      if (inlineCalls.length > 0) {
+        console.info('[GeminiLive] Executing inline functionCall:', inlineCalls);
+        await this.handleToolCalls(inlineCalls);
+      }
+    }
+
+    if (serverContent.turnComplete === true) {
+      this.callbacks.onTurnComplete?.();
+    }
+  }
+
+  async handleToolCalls(functionCalls) {
+    const functionResponses = [];
+
+    for (const call of functionCalls) {
+      let output;
+      try {
+        if (this.callbacks.onToolCall) {
+          output = await this.callbacks.onToolCall({
+            id: call.id,
+            name: call.name,
+            args: call.args || {}
+          });
+        } else {
+          output = { ok: false, error: 'Tool handler is not configured.' };
+        }
+      } catch (err) {
+        output = { ok: false, error: err.message || 'Tool execution error.' };
+      }
+
+      functionResponses.push({
+        id: call.id,
+        name: call.name,
+        response: { output }
+      });
+    }
+
+    if (functionResponses.length > 0) {
+      this.sendJson({
+        toolResponse: {
+          functionResponses
+        }
+      });
+    }
+  }
+
+  sendJson(payload) {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN || !this.setupComplete) {
+      return false;
+    }
+    this.ws.send(JSON.stringify(payload));
+    return true;
+  }
+
+  /**
+   * Send a typed user text message to Gemini Live.
+   * @param {string} text
+   */
+  sendText(text) {
+    const cleanText = (text || '').trim();
+    if (!cleanText) return false;
+
+    // Refresh screen snapshot right alongside typed queries
+    this.captureAndSendScreenFrame();
+
+    return this.sendJson({
+      clientContent: {
+        turns: [
+          {
+            role: 'user',
+            parts: [{ text: cleanText }]
+          }
+        ],
+        turnComplete: true
+      }
+    });
+  }
+
+  async startMicrophoneCapture() {
+    this.micStream = await navigator.mediaDevices.getUserMedia({
+      audio: {
+        channelCount: 1,
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true
+      },
+      video: false
+    });
+
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    this.micContext = new AudioCtx();
+    if (this.micContext.state === 'suspended') {
+      await this.micContext.resume();
+    }
+
+    await this.micContext.audioWorklet.addModule(pcmProcessorUrl);
+
+    this.micSource = this.micContext.createMediaStreamSource(this.micStream);
+
+    // Strip low-frequency laptop fan/desk rumble, level out soft voices, and boost clarity
+    this.micFilter = this.micContext.createBiquadFilter();
+    this.micFilter.type = 'highpass';
+    this.micFilter.frequency.value = 85;
+
+    this.micCompressor = this.micContext.createDynamicsCompressor();
+    this.micCompressor.threshold.value = -22;
+    this.micCompressor.knee.value = 18;
+    this.micCompressor.ratio.value = 2.5;
+    this.micCompressor.attack.value = 0.006;
+    this.micCompressor.release.value = 0.16;
+
+    this.micGain = this.micContext.createGain();
+    this.micGain.gain.value = 1.15;
+
+    this.workletNode = new AudioWorkletNode(this.micContext, 'pcm-processor');
+    this.workletNode.port.postMessage({ type: 'set-muted', muted: this.isMuted });
+
+    this.workletNode.port.onmessage = (event) => {
+      if (event.data?.type === 'audio' && event.data.data) {
+        this.sendJson({
+          realtimeInput: {
+            audio: {
+              mimeType: 'audio/pcm;rate=16000',
+              data: event.data.data
+            }
+          }
+        });
+      }
+    };
+
+    // Route through silent GainNode so Chromium keeps pulling the AudioWorklet
+    this.silentGain = this.micContext.createGain();
+    this.silentGain.gain.value = 0;
+
+    this.micSource.connect(this.micFilter);
+    this.micFilter.connect(this.micCompressor);
+    this.micCompressor.connect(this.micGain);
+    this.micGain.connect(this.workletNode);
+    this.workletNode.connect(this.silentGain);
+    this.silentGain.connect(this.micContext.destination);
+  }
+
+  async startScreenCapture() {
+    this.screenStream = await navigator.mediaDevices.getDisplayMedia({
+      video: {
+        frameRate: { ideal: 1, max: 2 },
+        width: { max: 960 },
+        height: { max: 540 }
+      },
+      audio: false
+    });
+
+    const [videoTrack] = this.screenStream.getVideoTracks();
+    if (videoTrack) {
+      videoTrack.addEventListener('ended', () => {
+        this.stopScreenCapture();
+      });
+    }
+
+    const video = document.createElement('video');
+    video.muted = true;
+    video.playsInline = true;
+    video.srcObject = this.screenStream;
+
+    await new Promise((resolve, reject) => {
+      video.onloadedmetadata = () => resolve();
+      video.onerror = () => reject(new Error('Failed to load screen video stream.'));
+    });
+
+    await video.play();
+
+    this.screenVideo = video;
+    this.screenCanvas = document.createElement('canvas');
+    this.screenCtx = this.screenCanvas.getContext('2d', { alpha: false });
+    this.isEncodingFrame = false;
+
+    this.callbacks.onScreenShareChange?.(true);
+
+    // Light 512px JPEG frames every 3s to keep laptop CPU & GPU smooth
+    this.screenTimer = window.setInterval(() => {
+      this.captureAndSendScreenFrame();
+    }, 3000);
+  }
+
+  captureAndSendScreenFrame() {
+    if (
+      this.cameraEnabled ||
+      this.isEncodingFrame ||
+      !this.setupComplete ||
+      !this.ws ||
+      this.ws.readyState !== WebSocket.OPEN
+    ) {
+      return;
+    }
+
+    const video = this.screenVideo;
+    const canvas = this.screenCanvas;
+    const ctx = this.screenCtx;
+
+    if (!video || !canvas || !ctx || video.readyState < 2 || !video.videoWidth || !video.videoHeight) {
+      return;
+    }
+
+    const maxWidth = 512;
+    const srcW = video.videoWidth;
+    const srcH = video.videoHeight;
+
+    let targetW = srcW;
+    let targetH = srcH;
+    if (srcW > maxWidth) {
+      targetW = maxWidth;
+      targetH = Math.round(srcH * (maxWidth / srcW));
+    }
+
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
+    }
+
+    ctx.drawImage(video, 0, 0, targetW, targetH);
+
+    this.isEncodingFrame = true;
+    canvas.toBlob(
+      (blob) => {
+        this.isEncodingFrame = false;
+        if (!blob || !this.setupComplete || !this.ws || this.ws.readyState !== WebSocket.OPEN) {
+          return;
+        }
+        const reader = new FileReader();
+        reader.onloadend = () => {
+          const result = typeof reader.result === 'string' ? reader.result : '';
+          const base64Data = result.split(',')[1];
+          if (!base64Data) return;
+
+          this.sendJson({
+            realtimeInput: {
+              video: {
+                mimeType: 'image/jpeg',
+                data: base64Data
+              }
+            }
+          });
+        };
+        reader.readAsDataURL(blob);
+      },
+      'image/jpeg',
+      0.5
+    );
+  }
+
+  async sendOwnerReferenceImage() {
+    if (this.ownerFaceSent || !this.setupComplete) return;
+    try {
+      const res = await fetch('./owner-face.jpg');
+      if (!res.ok) return;
+      const ct = res.headers.get('content-type') || '';
+      if (ct.includes('text/html')) return;
+
+      const blob = await res.blob();
+      const base64Data = await new Promise((resolve) => {
+        const reader = new FileReader();
+        reader.onloadend = () => {
+          const result = typeof reader.result === 'string' ? reader.result : '';
+          resolve(result.split(',')[1] || '');
+        };
+        reader.readAsDataURL(blob);
+      });
+
+      if (!base64Data) return;
+      this.ownerFaceSent = true;
+      this.sendJson({
+        clientContent: {
+          turns: [
+            {
+              role: 'user',
+              parts: [
+                {
+                  inlineData: {
+                    mimeType: 'image/jpeg',
+                    data: base64Data
+                  }
+                },
+                {
+                  text: 'Reference photo of Pranav (your owner). Remember his face when recognizing him on camera; no spoken reply needed yet.'
+                }
+              ]
+            }
+          ],
+          turnComplete: false
+        }
+      });
+    } catch {
+      // Ignore missing owner-face reference
+    }
+  }
+
+  async setCameraEnabled(enabled) {
+    const want = Boolean(enabled);
+    if (want === this.cameraEnabled) return this.cameraEnabled;
+
+    if (!want) {
+      this.stopCameraCapture();
+      return false;
+    }
+
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: {
+        width: { ideal: 640 },
+        height: { ideal: 480 },
+        facingMode: 'user'
+      },
+      audio: false
+    });
+
+    const [track] = stream.getVideoTracks();
+    if (track) {
+      track.addEventListener('ended', () => {
+        this.stopCameraCapture();
+      });
+    }
+
+    const video = document.createElement('video');
+    video.muted = true;
+    video.playsInline = true;
+    video.srcObject = stream;
+
+    await new Promise((resolve, reject) => {
+      video.onloadedmetadata = () => resolve();
+      video.onerror = () => reject(new Error('Failed to load webcam stream.'));
+    });
+    await video.play();
+
+    this.cameraEnabled = true;
+    this.cameraStream = stream;
+    this.cameraVideo = video;
+    this.cameraCanvas = document.createElement('canvas');
+    this.cameraCtx = this.cameraCanvas.getContext('2d', { alpha: false });
+    this.isEncodingCameraFrame = false;
+
+    this.callbacks.onCameraChange?.(true, stream);
+    await this.sendOwnerReferenceImage();
+    this.captureAndSendCameraFrame();
+
+    this.cameraTimer = window.setInterval(() => {
+      this.captureAndSendCameraFrame();
+    }, 1500);
+
+    return true;
+  }
+
+  captureAndSendCameraFrame() {
+    if (
+      !this.cameraEnabled ||
+      this.isEncodingCameraFrame ||
+      !this.setupComplete ||
+      !this.ws ||
+      this.ws.readyState !== WebSocket.OPEN
+    ) {
+      return;
+    }
+
+    const video = this.cameraVideo;
+    const canvas = this.cameraCanvas;
+    const ctx = this.cameraCtx;
+
+    if (!video || !canvas || !ctx || video.readyState < 2 || !video.videoWidth || !video.videoHeight) {
+      return;
+    }
+
+    const maxWidth = 512;
+    const srcW = video.videoWidth;
+    const srcH = video.videoHeight;
+
+    let targetW = srcW;
+    let targetH = srcH;
+    if (srcW > maxWidth) {
+      targetW = maxWidth;
+      targetH = Math.round(srcH * (maxWidth / srcW));
+    }
+
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
+    }
+
+    ctx.drawImage(video, 0, 0, targetW, targetH);
+
+    this.isEncodingCameraFrame = true;
+    canvas.toBlob(
+      (blob) => {
+        this.isEncodingCameraFrame = false;
+        if (!blob || !this.cameraEnabled || !this.setupComplete || !this.ws || this.ws.readyState !== WebSocket.OPEN) {
+          return;
+        }
+        const reader = new FileReader();
+        reader.onloadend = () => {
+          const result = typeof reader.result === 'string' ? reader.result : '';
+          const base64Data = result.split(',')[1];
+          if (!base64Data) return;
+
+          this.sendJson({
+            realtimeInput: {
+              video: {
+                mimeType: 'image/jpeg',
+                data: base64Data
+              }
+            }
+          });
+        };
+        reader.readAsDataURL(blob);
+      },
+      'image/jpeg',
+      0.6
+    );
+  }
+
+  stopCameraCapture() {
+    if (this.cameraTimer !== null) {
+      clearInterval(this.cameraTimer);
+      this.cameraTimer = null;
+    }
+
+    if (this.cameraStream) {
+      for (const track of this.cameraStream.getTracks()) {
+        track.stop();
+      }
+      this.cameraStream = null;
+    }
+
+    if (this.cameraVideo) {
+      this.cameraVideo.srcObject = null;
+      this.cameraVideo = null;
+    }
+
+    this.cameraCanvas = null;
+    this.cameraCtx = null;
+    this.isEncodingCameraFrame = false;
+    const wasEnabled = this.cameraEnabled;
+    this.cameraEnabled = false;
+    if (wasEnabled) {
+      this.callbacks.onCameraChange?.(false, null);
+    }
+  }
+
+  stopScreenCapture() {
+    if (this.screenTimer !== null) {
+      clearInterval(this.screenTimer);
+      this.screenTimer = null;
+    }
+
+    if (this.screenStream) {
+      for (const track of this.screenStream.getTracks()) {
+        track.stop();
+      }
+      this.screenStream = null;
+    }
+
+    if (this.screenVideo) {
+      this.screenVideo.srcObject = null;
+      this.screenVideo = null;
+    }
+
+    this.screenCanvas = null;
+    this.screenCtx = null;
+    this.isEncodingFrame = false;
+    this.callbacks.onScreenShareChange?.(false);
+  }
+
+  stopMicrophoneCapture() {
+    if (this.avatarSpeakingTailTimer !== null) {
+      clearTimeout(this.avatarSpeakingTailTimer);
+      this.avatarSpeakingTailTimer = null;
+    }
+
+    if (this.workletNode) {
+      this.workletNode.port.onmessage = null;
+      this.workletNode.disconnect();
+      this.workletNode = null;
+    }
+
+    if (this.micGain) {
+      this.micGain.disconnect();
+      this.micGain = null;
+    }
+
+    if (this.micCompressor) {
+      this.micCompressor.disconnect();
+      this.micCompressor = null;
+    }
+
+    if (this.micFilter) {
+      this.micFilter.disconnect();
+      this.micFilter = null;
+    }
+
+    if (this.micSource) {
+      this.micSource.disconnect();
+      this.micSource = null;
+    }
+
+    if (this.silentGain) {
+      this.silentGain.disconnect();
+      this.silentGain = null;
+    }
+
+    if (this.micStream) {
+      for (const track of this.micStream.getTracks()) {
+        track.stop();
+      }
+      this.micStream = null;
+    }
+
+    if (this.micContext) {
+      this.micContext.close().catch(() => {});
+      this.micContext = null;
+    }
+  }
+
+  cleanupMedia() {
+    this.stopMicrophoneCapture();
+    this.stopScreenCapture();
+    this.stopCameraCapture();
+    this.ownerFaceSent = false;
+  }
+
+  closeWebSocket() {
+    if (this.reconnectTimer !== null) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    if (this.ws) {
+      try {
+        this.ws._suppressCloseReconnect = true;
+        this.ws.close(1000, 'Client disconnected');
+      } catch {
+        // Ignore close errors
+      }
+      this.ws = null;
+    }
+    this.setupComplete = false;
+    this.isConnecting = false;
+    this.isReconnecting = false;
+  }
+
+  disconnect() {
+    this.intentionalDisconnect = true;
+    this.resumptionHandle = null;
+    this.reconnectAttempts = 0;
+    this.cleanupMedia();
+    this.closeWebSocket();
+    this.emitStatus('disconnected', 'Disconnected');
+  }
+}

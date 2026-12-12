@@ -1,0 +1,8 @@
+Place your Ready Player Me avatar GLB file here named:
+
+  avatar.glb
+
+Recommended Ready Player Me download parameters:
+  https://models.readyplayer.me/<YOUR_AVATAR_ID>.glb?morphTargets=ARKit,Oculus+Visemes
+
+Without avatar.glb, the application will automatically render a 3D interactive placeholder companion.

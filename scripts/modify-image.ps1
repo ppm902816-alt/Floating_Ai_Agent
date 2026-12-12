@@ -1,0 +1,350 @@
+param(
+  [string]$TargetName = "",
+  [string]$Effect = "auto_enhance",
+  [double]$Brightness = 0,
+  [double]$Contrast = 0,
+  [int]$Rotate = 0,
+  [string]$Flip = "none",
+  [int]$ResizeWidth = 0,
+  [switch]$CropSquare,
+  [switch]$FromScreen,
+  [switch]$Overwrite
+)
+
+$ErrorActionPreference = "Stop"
+Add-Type -AssemblyName System.Drawing
+Add-Type -AssemblyName System.Windows.Forms
+
+Add-Type @"
+using System;
+using System.Runtime.InteropServices;
+public static class WinPhotoApi {
+  [StructLayout(LayoutKind.Sequential)]
+  public struct RECT {
+    public int Left;
+    public int Top;
+    public int Right;
+    public int Bottom;
+  }
+  [DllImport("user32.dll")]
+  public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")]
+  public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
+}
+"@
+
+function Get-CandidateFolders {
+  $folders = New-Object System.Collections.Generic.List[string]
+  $candidates = @(
+    [Environment]::GetFolderPath('Desktop'),
+    (Join-Path $env:USERPROFILE 'Desktop'),
+    (Join-Path $env:USERPROFILE 'OneDrive\Desktop'),
+    [Environment]::GetFolderPath('MyPictures'),
+    (Join-Path ([Environment]::GetFolderPath('MyPictures')) 'Screenshots'),
+    (Join-Path $env:USERPROFILE 'Downloads')
+  )
+  foreach ($c in $candidates) {
+    if ($c -and (Test-Path -LiteralPath $c) -and -not $folders.Contains($c)) {
+      $folders.Add($c) | Out-Null
+    }
+  }
+  return $folders
+}
+
+$imgExts = @('.png', '.jpg', '.jpeg', '.bmp', '.webp', '.gif')
+$folders = Get-CandidateFolders
+$desktopFolder = $folders[0]
+if (-not $desktopFolder) { $desktopFolder = [Environment]::GetFolderPath('Desktop') }
+
+$sourcePath = $null
+$usedScreenCapture = $false
+
+# 1. Check if an image viewer window title mentions an open image file
+$openTitles = Get-Process | Where-Object { $_.MainWindowTitle -ne "" } | Select-Object -ExpandProperty MainWindowTitle
+$windowImageHint = ""
+foreach ($title in $openTitles) {
+  if ($title -match '([^\\/:*?"<>|]+\.(png|jpe?g|bmp|webp|gif))') {
+    $windowImageHint = $matches[1]
+    break
+  }
+}
+
+$searchHint = if ($TargetName) { $TargetName.Trim() } elseif ($windowImageHint) { $windowImageHint } else { "" }
+
+if (-not $FromScreen) {
+  if ($searchHint -and (Test-Path -LiteralPath $searchHint)) {
+    $sourcePath = $searchHint
+  }
+
+  if (-not $sourcePath -and $searchHint) {
+    $needle = $searchHint.ToLowerInvariant()
+    foreach ($dir in $folders) {
+      $match = Get-ChildItem -LiteralPath $dir -File -ErrorAction SilentlyContinue |
+        Where-Object {
+          $imgExts -contains $_.Extension.ToLowerInvariant() -and
+          $_.Name.ToLowerInvariant().Contains($needle)
+        } |
+        Sort-Object LastWriteTime -Descending |
+        Select-Object -First 1
+      if ($match) {
+        $sourcePath = $match.FullName
+        break
+      }
+    }
+  }
+
+  # Auto-pick the most recent image on Desktop first, otherwise Pictures/Downloads
+  if (-not $sourcePath) {
+    $desktopImages = @()
+    foreach ($dir in $folders) {
+      if ($dir -like "*Desktop*") {
+        $items = Get-ChildItem -LiteralPath $dir -File -ErrorAction SilentlyContinue |
+          Where-Object { $imgExts -contains $_.Extension.ToLowerInvariant() }
+        if ($items) { $desktopImages += $items }
+      }
+    }
+    if ($desktopImages.Count -gt 0) {
+      $latest = $desktopImages | Sort-Object @{Expression={ $_.LastAccessTime }; Descending=$true}, @{Expression={ $_.LastWriteTime }; Descending=$true} | Select-Object -First 1
+      if ($latest) { $sourcePath = $latest.FullName }
+    }
+  }
+
+  if (-not $sourcePath) {
+    $allImages = @()
+    foreach ($dir in $folders) {
+      $items = Get-ChildItem -LiteralPath $dir -File -ErrorAction SilentlyContinue |
+        Where-Object { $imgExts -contains $_.Extension.ToLowerInvariant() }
+      if ($items) { $allImages += $items }
+    }
+    if ($allImages.Count -gt 0) {
+      $latest = $allImages | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+      if ($latest) { $sourcePath = $latest.FullName }
+    }
+  }
+}
+
+# Fallback: capture popped image from current foreground window or screen automatically
+if (-not $sourcePath -or $FromScreen) {
+  $usedScreenCapture = $true
+  $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+  $capRect = New-Object System.Drawing.Rectangle($bounds.X, $bounds.Y, $bounds.Width, $bounds.Height)
+
+  $fg = [WinPhotoApi]::GetForegroundWindow()
+  if ($fg -ne [IntPtr]::Zero) {
+    $rect = New-Object WinPhotoApi+RECT
+    if ([WinPhotoApi]::GetWindowRect($fg, [ref]$rect)) {
+      $rw = $rect.Right - $rect.Left
+      $rh = $rect.Bottom - $rect.Top
+      if ($rw -gt 320 -and $rh -gt 280 -and $rw -le $bounds.Width -and $rh -le $bounds.Height) {
+        $capRect = New-Object System.Drawing.Rectangle($rect.Left, $rect.Top, $rw, $rh)
+      }
+    }
+  }
+
+  $bmpScreen = New-Object System.Drawing.Bitmap($capRect.Width, $capRect.Height)
+  $gScreen = [System.Drawing.Graphics]::FromImage($bmpScreen)
+  $gScreen.CopyFromScreen($capRect.Location, [System.Drawing.Point]::Empty, $capRect.Size)
+  $gScreen.Dispose()
+
+  $srcStamp = Get-Date -Format "yyyyMMdd_HHmmss"
+  $sourcePath = Join-Path $env:TEMP "jarvis_screen_photo_$srcStamp.png"
+  $bmpScreen.Save($sourcePath, [System.Drawing.Imaging.ImageFormat]::Png)
+  $bmpScreen.Dispose()
+}
+
+# Load bitmap cleanly into memory so file lock is released immediately
+$bytes = [System.IO.File]::ReadAllBytes($sourcePath)
+$ms = New-Object System.IO.MemoryStream(,$bytes)
+$origImg = [System.Drawing.Image]::FromStream($ms)
+$workBmp = New-Object System.Drawing.Bitmap($origImg.Width, $origImg.Height, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+$gInit = [System.Drawing.Graphics]::FromImage($workBmp)
+$gInit.DrawImage($origImg, 0, 0, $origImg.Width, $origImg.Height)
+$gInit.Dispose()
+$origImg.Dispose()
+$ms.Dispose()
+
+$applied = New-Object System.Collections.Generic.List[string]
+
+# 1. Crop square if requested
+if ($CropSquare) {
+  $side = [Math]::Min($workBmp.Width, $workBmp.Height)
+  $cx = [int](($workBmp.Width - $side) / 2)
+  $cy = [int](($workBmp.Height - $side) / 2)
+  $cropRect = New-Object System.Drawing.Rectangle($cx, $cy, $side, $side)
+  $cropped = $workBmp.Clone($cropRect, $workBmp.PixelFormat)
+  $workBmp.Dispose()
+  $workBmp = $cropped
+  $applied.Add("crop_square") | Out-Null
+}
+
+# 2. Resize if requested
+if ($ResizeWidth -gt 16 -and $ResizeWidth -le 8000) {
+  $ratio = $ResizeWidth / [double]$workBmp.Width
+  $newH = [Math]::Max(1, [int][Math]::Round($workBmp.Height * $ratio))
+  $resized = New-Object System.Drawing.Bitmap($ResizeWidth, $newH)
+  $gRes = [System.Drawing.Graphics]::FromImage($resized)
+  $gRes.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+  $gRes.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::HighQuality
+  $gRes.DrawImage($workBmp, 0, 0, $ResizeWidth, $newH)
+  $gRes.Dispose()
+  $workBmp.Dispose()
+  $workBmp = $resized
+  $applied.Add("resize_${ResizeWidth}x${newH}") | Out-Null
+}
+
+# 3. Rotate & Flip
+switch ($Rotate) {
+  90  { $workBmp.RotateFlip([System.Drawing.RotateFlipType]::Rotate90FlipNone); $applied.Add("rotate_90") | Out-Null }
+  180 { $workBmp.RotateFlip([System.Drawing.RotateFlipType]::Rotate180FlipNone); $applied.Add("rotate_180") | Out-Null }
+  270 { $workBmp.RotateFlip([System.Drawing.RotateFlipType]::Rotate270FlipNone); $applied.Add("rotate_270") | Out-Null }
+}
+
+$flipNorm = ($Flip + "").Trim().ToLowerInvariant()
+if ($flipNorm -eq "horizontal") {
+  $workBmp.RotateFlip([System.Drawing.RotateFlipType]::RotateNoneFlipX)
+  $applied.Add("flip_horizontal") | Out-Null
+} elseif ($flipNorm -eq "vertical") {
+  $workBmp.RotateFlip([System.Drawing.RotateFlipType]::RotateNoneFlipY)
+  $applied.Add("flip_vertical") | Out-Null
+}
+
+# 4. Blur or ColorMatrix Effect / Brightness / Contrast
+$effNorm = ($Effect + "").Trim().ToLowerInvariant()
+if ($effNorm -eq "blur") {
+  $smallW = [Math]::Max(8, [int]($workBmp.Width / 8))
+  $smallH = [Math]::Max(8, [int]($workBmp.Height / 8))
+  $tmp = New-Object System.Drawing.Bitmap($smallW, $smallH)
+  $g1 = [System.Drawing.Graphics]::FromImage($tmp)
+  $g1.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBilinear
+  $g1.DrawImage($workBmp, 0, 0, $smallW, $smallH)
+  $g1.Dispose()
+
+  $blurred = New-Object System.Drawing.Bitmap($workBmp.Width, $workBmp.Height)
+  $g2 = [System.Drawing.Graphics]::FromImage($blurred)
+  $g2.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBilinear
+  $g2.DrawImage($tmp, 0, 0, $workBmp.Width, $workBmp.Height)
+  $g2.Dispose()
+  $tmp.Dispose()
+  $workBmp.Dispose()
+  $workBmp = $blurred
+  $applied.Add("blur") | Out-Null
+} elseif ($effNorm -ne "none" -or $Brightness -ne 0 -or $Contrast -ne 0) {
+  $bShift = [single]($Brightness / 100.0)
+  $cScale = [single](1.0 + ($Contrast / 100.0))
+
+  $m = New-Object 'single[][]' 5
+  for ($i = 0; $i -lt 5; $i++) { $m[$i] = New-Object 'single[]' 5 }
+  $m[0][0] = 1; $m[1][1] = 1; $m[2][2] = 1; $m[3][3] = 1; $m[4][4] = 1
+
+  switch ($effNorm) {
+    "auto_enhance" {
+      $cScale = [single]($cScale * 1.14)
+      $bShift = [single]($bShift + 0.04)
+      $applied.Add("auto_enhance") | Out-Null
+    }
+    "brighter" {
+      $bShift = [single]($bShift + 0.18)
+      $applied.Add("brighter") | Out-Null
+    }
+    "darker" {
+      $bShift = [single]($bShift - 0.18)
+      $applied.Add("darker") | Out-Null
+    }
+    "high_contrast" {
+      $cScale = [single]($cScale * 1.35)
+      $applied.Add("high_contrast") | Out-Null
+    }
+    "grayscale" {
+      $m[0][0] = 0.299; $m[0][1] = 0.299; $m[0][2] = 0.299
+      $m[1][0] = 0.587; $m[1][1] = 0.587; $m[1][2] = 0.587
+      $m[2][0] = 0.114; $m[2][1] = 0.114; $m[2][2] = 0.114
+      $applied.Add("grayscale") | Out-Null
+    }
+    "sepia" {
+      $m[0][0] = 0.393; $m[0][1] = 0.349; $m[0][2] = 0.272
+      $m[1][0] = 0.769; $m[1][1] = 0.686; $m[1][2] = 0.534
+      $m[2][0] = 0.189; $m[2][1] = 0.168; $m[2][2] = 0.131
+      $applied.Add("sepia") | Out-Null
+    }
+    "warm" {
+      $m[0][0] = 1.12; $m[1][1] = 1.03; $m[2][2] = 0.88
+      $applied.Add("warm") | Out-Null
+    }
+    "cool" {
+      $m[0][0] = 0.90; $m[1][1] = 1.02; $m[2][2] = 1.16
+      $applied.Add("cool") | Out-Null
+    }
+    "invert" {
+      $m[0][0] = -1; $m[1][1] = -1; $m[2][2] = -1
+      $m[4][0] = 1;  $m[4][1] = 1;  $m[4][2] = 1
+      $applied.Add("invert") | Out-Null
+    }
+    "vintage" {
+      $m[0][0] = 0.62; $m[0][1] = 0.32; $m[0][2] = 0.20
+      $m[1][0] = 0.30; $m[1][1] = 0.64; $m[1][2] = 0.26
+      $m[2][0] = 0.16; $m[2][1] = 0.18; $m[2][2] = 0.52
+      $bShift = [single]($bShift + 0.04)
+      $applied.Add("vintage") | Out-Null
+    }
+  }
+
+  if ($cScale -ne 1.0 -or $bShift -ne 0.0) {
+    $t = [single](0.5 * (1.0 - $cScale) + $bShift)
+    for ($r = 0; $r -lt 3; $r++) {
+      for ($c = 0; $c -lt 3; $c++) {
+        $m[$r][$c] = [single]($m[$r][$c] * $cScale)
+      }
+    }
+    $m[4][0] = [single]($m[4][0] + $t)
+    $m[4][1] = [single]($m[4][1] + $t)
+    $m[4][2] = [single]($m[4][2] + $t)
+    if ($Brightness -ne 0) { $applied.Add("brightness_$Brightness") | Out-Null }
+    if ($Contrast -ne 0) { $applied.Add("contrast_$Contrast") | Out-Null }
+  }
+
+  $cm = New-Object System.Drawing.Imaging.ColorMatrix($m)
+  $ia = New-Object System.Drawing.Imaging.ImageAttributes
+  $ia.SetColorMatrix($cm)
+
+  $colored = New-Object System.Drawing.Bitmap($workBmp.Width, $workBmp.Height)
+  $gCol = [System.Drawing.Graphics]::FromImage($colored)
+  $destRect = New-Object System.Drawing.Rectangle(0, 0, $workBmp.Width, $workBmp.Height)
+  $gCol.DrawImage($workBmp, $destRect, 0, 0, $workBmp.Width, $workBmp.Height, [System.Drawing.GraphicsUnit]::Pixel, $ia)
+  $gCol.Dispose()
+  $ia.Dispose()
+  $workBmp.Dispose()
+  $workBmp = $colored
+}
+
+if ($applied.Count -eq 0) {
+  $applied.Add("saved_copy") | Out-Null
+}
+
+if ($Overwrite -and -not $usedScreenCapture) {
+  $outPath = $sourcePath
+} else {
+  $baseName = [System.IO.Path]::GetFileNameWithoutExtension($sourcePath)
+  $outDir = if ($usedScreenCapture) { $desktopFolder } else { [System.IO.Path]::GetDirectoryName($sourcePath) }
+  $stamp = Get-Date -Format "HHmmss"
+  $outPath = Join-Path $outDir "${baseName}_modified_${stamp}.png"
+}
+
+$workBmp.Save($outPath, [System.Drawing.Imaging.ImageFormat]::Png)
+$outW = $workBmp.Width
+$outH = $workBmp.Height
+$workBmp.Dispose()
+
+# Open the modified photo automatically so the user sees it right away
+Start-Process -FilePath $outPath
+
+$resultObj = @{
+  ok = $true
+  inputPath = $sourcePath
+  outputPath = $outPath
+  width = $outW
+  height = $outH
+  usedScreenCapture = $usedScreenCapture
+  effectsApplied = ($applied -join ", ")
+}
+
+$resultObj | ConvertTo-Json -Compress

@@ -1,0 +1,676 @@
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: transparent;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Inter, sans-serif;
+  color: #f8fafc;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.app {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  background: transparent;
+  isolation: isolate;
+}
+
+/* Iron Man J.A.R.V.I.S. HUD Badge (docked cleanly below the 3D model) */
+.hud-badge {
+  position: absolute;
+  bottom: 45px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: rgba(8, 15, 30, 0.88);
+  border: 1px solid rgba(34, 211, 238, 0.38);
+  box-shadow: 0 0 10px rgba(34, 211, 238, 0.18);
+  color: #67e8f9;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 1.6px;
+  pointer-events: none;
+  z-index: 12;
+  opacity: 0.9;
+  transition: opacity 0.2s ease;
+}
+
+.app.is-hovered .hud-badge {
+  opacity: 1;
+}
+
+.arc-core {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #22d3ee;
+  box-shadow: 0 0 8px #22d3ee, 0 0 2px #ffffff;
+}
+
+/* Behind-Avatar Outer Halo FX (3D Glossy Sweep & Rocket run in Three.js z=-0.36 strictly behind Jarvis) */
+.fx-backdrop {
+  position: absolute;
+  inset: 0 0 60px 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 0;
+}
+
+.glossy-halo {
+  position: absolute;
+  left: 50%;
+  top: 46%;
+  width: 224px;
+  height: 238px;
+  transform: translate(-50%, -50%) scale(0.84);
+  border-radius: 50%;
+  background: radial-gradient(
+    ellipse at center,
+    rgba(34, 211, 238, 0.24) 0%,
+    rgba(56, 189, 248, 0.22) 44%,
+    rgba(251, 191, 36, 0.16) 64%,
+    rgba(14, 165, 233, 0) 78%
+  );
+  opacity: 0;
+  transition: opacity 0.28s ease, transform 0.35s ease;
+}
+
+.app.is-glossy .glossy-halo {
+  opacity: 1;
+  transform: translate(-50%, -50%) scale(1.04);
+  animation: glossy-halo-pulse 1.3s ease-in-out infinite alternate;
+}
+
+@keyframes glossy-halo-pulse {
+  0% {
+    transform: translate(-50%, -50%) scale(0.98);
+    opacity: 0.72;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(1.07);
+    opacity: 0.96;
+  }
+}
+
+.glossy-sheen,
+.rocket-launch {
+  display: none;
+}
+
+/* Bigger Contextual Emoji Reaction popping behind Jarvis */
+.reaction-bubble {
+  position: absolute;
+  top: 14px;
+  left: 50%;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 6px;
+  background: transparent;
+  pointer-events: none;
+  z-index: 3;
+  transform: translate(22px, 0px) scale(1);
+  animation: emoji-pop-behind 0.42s cubic-bezier(0.18, 1.35, 0.38, 1) forwards;
+}
+
+.reaction-bubble.is-heart .reaction-emoji {
+  filter: drop-shadow(0 0 14px rgba(244, 63, 94, 0.78)) drop-shadow(0 4px 10px rgba(0, 0, 0, 0.45));
+}
+
+.reaction-emoji {
+  font-size: 46px;
+  line-height: 1;
+  filter: drop-shadow(0 0 12px rgba(34, 211, 238, 0.55)) drop-shadow(0 4px 10px rgba(0, 0, 0, 0.45));
+}
+
+.reaction-label {
+  font-size: 10px;
+  font-weight: 600;
+  color: #f8fafc;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(9, 14, 28, 0.88);
+  border: 1px solid rgba(34, 211, 238, 0.45);
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.4);
+  max-width: 112px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.reaction-bubble.is-heart .reaction-label {
+  border-color: rgba(244, 63, 94, 0.7);
+}
+
+.reaction-label:empty {
+  display: none;
+}
+
+@keyframes emoji-pop-behind {
+  0% {
+    opacity: 0;
+    transform: translate(-30px, 68px) scale(0.32);
+  }
+  58% {
+    opacity: 1;
+    transform: translate(24px, -6px) scale(1.14);
+  }
+  100% {
+    opacity: 1;
+    transform: translate(22px, 0px) scale(1);
+  }
+}
+
+/* Small Webcam Preview PIP */
+.camera-preview {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  width: 64px;
+  height: 48px;
+  object-fit: cover;
+  border-radius: 8px;
+  border: 1.5px solid rgba(34, 211, 238, 0.65);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+  transform: scaleX(-1);
+  pointer-events: none;
+  z-index: 21;
+}
+
+.avatar-container {
+  position: absolute;
+  inset: 0 0 60px 0;
+  width: 100%;
+  height: calc(100% - 60px);
+  background: transparent;
+  cursor: default;
+  z-index: 10;
+}
+
+.app.is-avatar-hovered .avatar-container {
+  cursor: grab;
+}
+
+.app.is-dragging .avatar-container {
+  cursor: grabbing;
+}
+
+.avatar-container canvas {
+  display: block;
+  width: 100% !important;
+  height: 100% !important;
+  background: transparent !important;
+  outline: none;
+}
+
+/* Fallback instruction banner if public/avatar.glb is missing */
+.fallback-banner {
+  position: absolute;
+  top: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: calc(100% - 32px);
+  max-width: 310px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(15, 23, 42, 0.92);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  text-align: center;
+  pointer-events: auto;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+
+.fallback-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: #7dd3fc;
+  margin-bottom: 3px;
+}
+
+.fallback-desc {
+  font-size: 11px;
+  line-height: 1.4;
+  color: #cbd5e1;
+}
+
+.fallback-desc code {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.12);
+  color: #f8fafc;
+  font-size: 10.5px;
+}
+
+/* Compact Floating Hand Gesture Bar */
+.gesture-bar {
+  position: absolute;
+  bottom: 108px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 7px;
+  border-radius: 999px;
+  background: rgba(9, 14, 28, 0.95);
+  border: 1px solid rgba(56, 189, 248, 0.4);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.42);
+  z-index: 19;
+  pointer-events: auto;
+}
+
+.gesture-btn {
+  width: 28px;
+  height: 28px;
+  border: none;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.08);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.15s ease, transform 0.12s ease;
+}
+
+.gesture-btn:hover {
+  background: rgba(56, 189, 248, 0.25);
+  transform: scale(1.1);
+}
+
+.gesture-btn:active {
+  transform: scale(0.94);
+}
+
+/* Always-visible Typing Bar docked below Jarvis (Iron Man HUD style) */
+.chat-bar {
+  position: absolute;
+  bottom: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: calc(100% - 16px);
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 5px 5px 11px;
+  border-radius: 999px;
+  background: rgba(9, 14, 28, 0.93);
+  border: 1px solid rgba(34, 211, 238, 0.38);
+  box-shadow: 0 0 12px rgba(34, 211, 238, 0.16), 0 8px 20px rgba(0, 0, 0, 0.45);
+  z-index: 18;
+  pointer-events: auto;
+  transition: border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
+}
+
+.chat-bar:focus-within {
+  border-color: rgba(245, 158, 11, 0.8);
+  box-shadow: 0 0 18px rgba(245, 158, 11, 0.25), 0 8px 22px rgba(0, 0, 0, 0.5);
+  background: rgba(9, 14, 28, 0.96);
+}
+
+.chat-input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: #ecfeff;
+  font-size: 11.5px;
+  outline: none;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.chat-input::placeholder {
+  color: #7dd3fc;
+  opacity: 0.72;
+}
+
+.chat-send-btn {
+  width: 24px;
+  height: 24px;
+  border: none;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: linear-gradient(135deg, #06b6d4, #22d3ee);
+  color: #082f49;
+  cursor: pointer;
+  flex-shrink: 0;
+  box-shadow: 0 0 10px rgba(34, 211, 238, 0.45);
+  transition: background 0.15s ease, transform 0.1s ease;
+}
+
+.chat-send-btn:hover {
+  background: linear-gradient(135deg, #f59e0b, #fbbf24);
+  color: #451a03;
+  box-shadow: 0 0 12px rgba(251, 191, 36, 0.55);
+}
+
+.chat-send-btn:active {
+  transform: scale(0.94);
+}
+
+/* Status Toast */
+.status-toast {
+  position: absolute;
+  bottom: 112px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: calc(100% - 20px);
+  padding: 7px 10px;
+  border-radius: 12px;
+  background: rgba(9, 14, 28, 0.95);
+  border: 1px solid rgba(248, 113, 113, 0.45);
+  color: #fecaca;
+  font-size: 11px;
+  line-height: 1.35;
+  text-align: center;
+  pointer-events: none;
+  z-index: 20;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+}
+
+.status-toast.info {
+  border-color: rgba(56, 189, 248, 0.45);
+  color: #bae6fd;
+}
+
+/* Floating Control Pill (shown on hover) */
+.control-pill {
+  position: absolute;
+  bottom: 68px;
+  left: 50%;
+  transform: translateX(-50%) translateY(6px);
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 4px 6px;
+  border-radius: 999px;
+  background: rgba(9, 14, 28, 0.95);
+  border: 1px solid rgba(34, 211, 238, 0.38);
+  box-shadow: 0 0 14px rgba(34, 211, 238, 0.16), 0 10px 24px rgba(0, 0, 0, 0.45);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.18s ease, transform 0.18s ease;
+  z-index: 15;
+}
+
+.app.is-hovered .control-pill,
+.app.is-chat-open .control-pill,
+.app.is-gesture-open .control-pill,
+.app.is-modal-open .control-pill {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+  pointer-events: auto;
+}
+
+.status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #64748b;
+  margin-left: 2px;
+  flex-shrink: 0;
+  transition: background 0.2s ease, box-shadow 0.2s ease;
+}
+
+.status-dot.connecting {
+  background: #fbbf24;
+  box-shadow: 0 0 8px rgba(251, 191, 36, 0.7);
+}
+
+.status-dot.connected {
+  background: #22c55e;
+  box-shadow: 0 0 8px rgba(34, 197, 94, 0.75);
+}
+
+.status-dot.speaking {
+  background: #38bdf8;
+  box-shadow: 0 0 10px rgba(56, 189, 248, 0.85);
+}
+
+.pill-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  color: #f1f5f9;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.15s ease, transform 0.1s ease, opacity 0.15s ease;
+}
+
+.pill-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.18);
+}
+
+.pill-btn:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+.pill-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.pill-btn.primary {
+  padding: 4px 8px;
+  font-size: 11px;
+  background: linear-gradient(135deg, #b91c1c, #ef4444);
+  border: 1px solid rgba(251, 191, 36, 0.45);
+  color: #fef3c7;
+}
+
+.pill-btn.primary:hover:not(:disabled) {
+  background: linear-gradient(135deg, #991b1b, #dc2626);
+}
+
+.pill-btn.primary.connected {
+  background: linear-gradient(135deg, #0284c7, #06b6d4);
+  border-color: rgba(103, 232, 249, 0.55);
+  color: #ecfeff;
+}
+
+.pill-btn.primary.connected:hover:not(:disabled) {
+  background: linear-gradient(135deg, #0369a1, #0891b2);
+}
+
+.pill-btn.icon-btn {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+}
+
+.pill-btn.icon-btn.active {
+  background: rgba(56, 189, 248, 0.25);
+  color: #7dd3fc;
+}
+
+.pill-btn.icon-btn.muted {
+  background: rgba(239, 68, 68, 0.25);
+  color: #fca5a5;
+}
+
+.screen-indicator {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  color: #64748b;
+  background: rgba(255, 255, 255, 0.04);
+  transition: color 0.2s ease, background 0.2s ease;
+}
+
+.screen-indicator.active {
+  color: #34d399;
+  background: rgba(16, 185, 129, 0.16);
+}
+
+.screen-pulse {
+  display: none;
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #34d399;
+  box-shadow: 0 0 6px #34d399;
+}
+
+.screen-indicator.active .screen-pulse {
+  display: block;
+  animation: pulse 1.6s infinite;
+}
+
+@keyframes pulse {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.8);
+  }
+}
+
+/* API Key Popover Modal */
+.api-modal-backdrop {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 10px;
+  background: rgba(2, 6, 23, 0.72);
+  z-index: 30;
+  pointer-events: auto;
+}
+
+.api-modal {
+  width: 100%;
+  max-width: 210px;
+  padding: 12px;
+  border-radius: 14px;
+  background: rgba(15, 23, 42, 0.96);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.5);
+}
+
+.api-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.api-modal-header h2 {
+  font-size: 14px;
+  font-weight: 600;
+  color: #f8fafc;
+}
+
+.close-btn {
+  border: none;
+  background: transparent;
+  color: #94a3b8;
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 2px 6px;
+}
+
+.close-btn:hover {
+  color: #f8fafc;
+}
+
+.api-modal-hint {
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: #94a3b8;
+  margin-bottom: 10px;
+}
+
+.api-modal-hint code {
+  color: #e2e8f0;
+  background: rgba(255, 255, 255, 0.08);
+  padding: 1px 4px;
+  border-radius: 4px;
+}
+
+.api-key-input {
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  background: rgba(2, 6, 23, 0.7);
+  color: #f8fafc;
+  font-size: 12.5px;
+  outline: none;
+  margin-bottom: 12px;
+}
+
+.api-key-input:focus {
+  border-color: #3b82f6;
+}
+
+.api-modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.modal-btn {
+  padding: 6px 12px;
+  border-radius: 8px;
+  border: none;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.modal-btn.secondary {
+  background: rgba(255, 255, 255, 0.08);
+  color: #cbd5e1;
+}
+
+.modal-btn.secondary:hover {
+  background: rgba(255, 255, 255, 0.15);
+}
+
+.modal-btn.primary {
+  background: #3b82f6;
+  color: #ffffff;
+}
+
+.modal-btn.primary:hover {
+  background: #2563eb;
+}
+
+.hidden {
+  display: none !important;
+}

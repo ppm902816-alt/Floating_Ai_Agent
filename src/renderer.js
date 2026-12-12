@@ -1,0 +1,1873 @@
+import * as THREE from 'three';
+import { TalkingHead } from '@met4citizen/talkinghead';
+import { GeminiLiveClient } from './gemini-live.js';
+
+const API_KEY_STORAGE_KEY = 'gemini_live_api_key';
+
+const appEl = document.getElementById('app');
+const avatarContainer = document.getElementById('avatar-container');
+const fallbackBanner = document.getElementById('fallback-banner');
+const statusToast = document.getElementById('status-toast');
+const controlPill = document.getElementById('control-pill');
+const statusDot = document.getElementById('status-dot');
+const btnConnect = document.getElementById('btn-connect');
+const btnConnectLabel = btnConnect.querySelector('.btn-label');
+const btnMic = document.getElementById('btn-mic');
+const iconMicOn = document.getElementById('icon-mic-on');
+const iconMicOff = document.getElementById('icon-mic-off');
+const screenIndicator = document.getElementById('screen-indicator');
+const btnCamera = document.getElementById('btn-camera');
+const btnFloat = document.getElementById('btn-float');
+const btnGesture = document.getElementById('btn-gesture');
+const btnSettings = document.getElementById('btn-settings');
+
+const reactionBubble = document.getElementById('reaction-bubble');
+const reactionEmojiEl = document.getElementById('reaction-emoji');
+const reactionLabelEl = document.getElementById('reaction-label');
+const fxBackdrop = document.getElementById('fx-backdrop');
+const rocketLaunchEl = document.getElementById('rocket-launch');
+const cameraPreview = document.getElementById('camera-preview');
+const gestureBar = document.getElementById('gesture-bar');
+const chatForm = document.getElementById('chat-form');
+const chatInput = document.getElementById('chat-input');
+
+const apiModalBackdrop = document.getElementById('api-modal-backdrop');
+const apiForm = document.getElementById('api-form');
+const apiKeyInput = document.getElementById('api-key-input');
+const btnCloseModal = document.getElementById('btn-close-modal');
+const btnClearKey = document.getElementById('btn-clear-key');
+
+let head = null;
+let hasRealAvatar = false;
+let arcReactorGroup = null;
+let arcReactorInner = null;
+let arcReactorOuter = null;
+let glossyDiscMat = null;
+let rocket3DGroup = null;
+let rocketFlameOuter = null;
+let rocketFlameInner = null;
+let rocketSparks = [];
+let rocketActive = false;
+let rocketElapsed = 0;
+let glossyTargetGlow = 0;
+let glossyCurrentGlow = 0;
+let glossySweepProgress = 1.2;
+let hasGreetedThisLaunch = false;
+let fallbackGroup = null;
+let fallbackMouthMesh = null;
+let fallbackRingMesh = null;
+let fallbackRafId = null;
+let fallbackSpeechEnergy = 0;
+
+let isConnected = false;
+let isConnecting = false;
+let isMuted = false;
+let isCameraOn = false;
+let isSpeaking = false;
+let utteranceClockMs = 0;
+let speechPeakRms = 0.08;
+let toastTimer = null;
+let reactionTimer = null;
+let glossyTimer = null;
+let rocketTimer = null;
+let turnTranscriptBuffer = '';
+let turnHadExplicitEmoji = false;
+let speakingGestureTimer = null;
+let speakingGestureIndex = 0;
+
+// Playback jitter buffer (40ms balance: instant response + smooth AudioWorklet playback)
+const INITIAL_JITTER_BUFFER_MS = 40;
+let prebufferChunks = [];
+let prebufferMs = 0;
+let prebufferSampleRate = 24000;
+let hasStartedUtteranceStream = false;
+
+// Mouse pass-through & window drag state
+const raycaster = new THREE.Raycaster();
+const pointerNdc = new THREE.Vector2();
+let currentIgnoreMouse = true;
+let isDragging = false;
+let dragToken = 0;
+let dragStartScreenX = 0;
+let dragStartScreenY = 0;
+let dragStartBounds = null;
+let dragCaptureEl = null;
+let dragCapturePointerId = null;
+
+// Autonomous desktop floating state
+let isAutoFloating = false;
+let floatRafId = null;
+let floatBounds = null;
+let floatWorkArea = null;
+let floatVx = 0.75;
+let floatVy = 0.5;
+let floatPosX = 0;
+let floatPosY = 0;
+let lastFloatTimestamp = 0;
+let lastFloatSentX = null;
+let lastFloatSentY = null;
+let hoverRafId = null;
+let pendingHoverX = 0;
+let pendingHoverY = 0;
+
+function showToast(message, durationMs = 4500, isInfo = false) {
+  if (toastTimer) {
+    clearTimeout(toastTimer);
+    toastTimer = null;
+  }
+  statusToast.textContent = message;
+  statusToast.classList.toggle('info', Boolean(isInfo));
+  statusToast.classList.remove('hidden');
+  toastTimer = setTimeout(() => {
+    statusToast.classList.add('hidden');
+    toastTimer = null;
+  }, durationMs);
+}
+
+function showReactionEmoji(emoji, label = '', durationMs = 3600) {
+  if (!emoji) return;
+  if (reactionTimer) {
+    clearTimeout(reactionTimer);
+    reactionTimer = null;
+  }
+
+  reactionEmojiEl.textContent = emoji;
+  reactionLabelEl.textContent = label || '';
+  reactionBubble.classList.toggle('is-heart', emoji.includes('❤️') || emoji.includes('❤'));
+  reactionBubble.classList.remove('hidden');
+
+  // Restart pop animation cleanly
+  reactionBubble.style.animation = 'none';
+  void reactionBubble.offsetWidth;
+  reactionBubble.style.animation = '';
+
+  if (hasRealAvatar && head?.armature) {
+    try {
+      if (head.animEmojis && head.animEmojis[emoji]) {
+        head.playGesture(emoji, 2.5, false, 500);
+      } else if (emoji.includes('❤️') || emoji.includes('❤')) {
+        head.playGesture('😍', 2.5, false, 500);
+      }
+    } catch {
+      // Ignore unsupported emoji animation
+    }
+  }
+
+  reactionTimer = setTimeout(() => {
+    reactionBubble.classList.add('hidden');
+    reactionTimer = null;
+  }, durationMs);
+}
+
+function triggerGlossyRocketFx(launchRocket = true, durationMs = 2200) {
+  if (glossyTimer) {
+    clearTimeout(glossyTimer);
+    glossyTimer = null;
+  }
+
+  glossyTargetGlow = 1;
+  glossySweepProgress = -0.25;
+
+  appEl.classList.remove('is-glossy');
+  if (fxBackdrop) void fxBackdrop.offsetWidth;
+  appEl.classList.add('is-glossy');
+
+  glossyTimer = setTimeout(() => {
+    if (!isSpeaking) {
+      appEl.classList.remove('is-glossy');
+      glossyTargetGlow = 0;
+    }
+    glossyTimer = null;
+  }, durationMs);
+
+  if (launchRocket && !rocketActive) {
+    rocketActive = true;
+    rocketElapsed = 0;
+    if (rocket3DGroup) {
+      rocket3DGroup.visible = true;
+    }
+  }
+}
+
+function clearGlossyRocketFx() {
+  if (glossyTimer) {
+    clearTimeout(glossyTimer);
+    glossyTimer = null;
+  }
+  if (rocketTimer) {
+    clearTimeout(rocketTimer);
+    rocketTimer = null;
+  }
+  glossyTargetGlow = 0;
+  rocketActive = false;
+  rocketElapsed = 0;
+  if (rocket3DGroup) {
+    rocket3DGroup.visible = false;
+  }
+  appEl.classList.remove('is-glossy', 'is-rocket-launching');
+}
+
+function detectContextualEmojiFromTranscript(text) {
+  const lower = (text || '').toLowerCase();
+  if (!lower) return null;
+
+  // Appreciation / praise / warmth -> ❤️
+  if (
+    /\b(great job|well done|proud|awesome|amazing|brilliant|fantastic|love|appreciate|thank you|thanks|superb|nice work|shabaash|shabash|badhiya|kamaal|zabardast|wah)\b/.test(
+      lower
+    )
+  ) {
+    return { emoji: '❤️', label: '' };
+  }
+  if (/\b(screenshot|captured|saved image)\b/.test(lower)) return { emoji: '📸', label: '' };
+  if (/\b(gmail|email|sent|inbox)\b/.test(lower)) return { emoji: '📧', label: '' };
+  if (/\b(whatsapp|chat|message)\b/.test(lower)) return { emoji: '💬', label: '' };
+  if (/\b(youtube|video|playing|song|music)\b/.test(lower)) return { emoji: '🎬', label: '' };
+  if (/\b(camera|holding|hand|recognize|pranav)\b/.test(lower)) return { emoji: '👀', label: '' };
+  if (/\b(haha|funny|joke|lol)\b/.test(lower)) return { emoji: '😂', label: '' };
+  if (/\b(file|folder|explorer|desktop|downloads)\b/.test(lower)) return { emoji: '📁', label: '' };
+  if (/\b(opened|launched|chrome|edge|search)\b/.test(lower)) return { emoji: '🚀', label: '' };
+  return null;
+}
+
+function setMousePassThrough(ignore) {
+  if (currentIgnoreMouse === ignore) return;
+  currentIgnoreMouse = ignore;
+  if (window.electronAPI?.setIgnoreMouseEvents) {
+    window.electronAPI.setIgnoreMouseEvents(ignore, ignore ? { forward: true } : undefined);
+  }
+}
+
+function isPointInsideElement(clientX, clientY, el) {
+  if (!el || el.classList.contains('hidden')) return false;
+  const rect = el.getBoundingClientRect();
+  if (rect.width === 0 || rect.height === 0) return false;
+  return (
+    clientX >= rect.left &&
+    clientX <= rect.right &&
+    clientY >= rect.top &&
+    clientY <= rect.bottom
+  );
+}
+
+function getRaycastTarget() {
+  if (hasRealAvatar && head?.armature) {
+    return head.armature;
+  }
+  return fallbackGroup;
+}
+
+const hitBoneTemp = new THREE.Vector3();
+
+function hitTestBoneRegion(clientX, clientY, rect, camera) {
+  if (!hasRealAvatar || !head?.armature) return false;
+
+  const boneNames = [
+    { name: 'Head', radiusFactor: 0.19 },
+    { name: 'Neck', radiusFactor: 0.14 },
+    { name: 'Spine2', radiusFactor: 0.22 },
+    { name: 'LeftArm', radiusFactor: 0.13 },
+    { name: 'RightArm', radiusFactor: 0.13 }
+  ];
+
+  const baseScale = Math.min(rect.width, rect.height);
+  for (const entry of boneNames) {
+    const bone = head.armature.getObjectByName(entry.name);
+    if (!bone) continue;
+    bone.getWorldPosition(hitBoneTemp);
+    hitBoneTemp.project(camera);
+    if (hitBoneTemp.z < -1 || hitBoneTemp.z > 1) continue;
+
+    const sx = ((hitBoneTemp.x + 1) * 0.5) * rect.width + rect.left;
+    const sy = ((-hitBoneTemp.y + 1) * 0.5) * rect.height + rect.top;
+    const dx = clientX - sx;
+    const dy = clientY - sy;
+    const r = baseScale * entry.radiusFactor;
+    if (dx * dx + dy * dy <= r * r) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function hitTestAvatar(clientX, clientY) {
+  const camera = head?.camera;
+  const canvas = head?.renderer?.domElement;
+  if (!camera || !canvas) return false;
+
+  const rect = canvas.getBoundingClientRect();
+  if (rect.width === 0 || rect.height === 0) return false;
+
+  // Fast O(1) projected bone hit-test for skinned 3D avatars (avoids heavy CPU raycasting)
+  if (hasRealAvatar && head?.armature) {
+    return hitTestBoneRegion(clientX, clientY, rect, camera);
+  }
+
+  if (!fallbackGroup) return false;
+  pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+  pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+
+  raycaster.setFromCamera(pointerNdc, camera);
+  return raycaster.intersectObject(fallbackGroup, true).length > 0;
+}
+
+function updateHoverState(clientX, clientY) {
+  const modalOpen = !apiModalBackdrop.classList.contains('hidden');
+  const gestureOpen = !gestureBar.classList.contains('hidden');
+  const chatFocused = document.activeElement === chatInput;
+  if (modalOpen || gestureOpen || isDragging) {
+    appEl.classList.add('is-hovered');
+    setMousePassThrough(false);
+    return;
+  }
+
+  const overPill = appEl.classList.contains('is-hovered') && isPointInsideElement(clientX, clientY, controlPill);
+  const overChat = isPointInsideElement(clientX, clientY, chatForm);
+  const overBanner = isPointInsideElement(clientX, clientY, fallbackBanner);
+  const overAvatar = hitTestAvatar(clientX, clientY);
+
+  appEl.classList.toggle('is-avatar-hovered', overAvatar);
+
+  if (overAvatar || overPill || overBanner) {
+    appEl.classList.add('is-hovered');
+    setMousePassThrough(false);
+  } else {
+    appEl.classList.remove('is-hovered');
+    setMousePassThrough(!(overChat || chatFocused));
+  }
+}
+
+function scheduleHoverUpdate(clientX, clientY) {
+  pendingHoverX = clientX;
+  pendingHoverY = clientY;
+  if (hoverRafId !== null) return;
+
+  hoverRafId = requestAnimationFrame(() => {
+    hoverRafId = null;
+    updateHoverState(pendingHoverX, pendingHoverY);
+  });
+}
+
+/**
+ * Compute Oculus viseme segments from a 24kHz Float32Array PCM chunk
+ * so TalkingHead stays lip-synced with Gemini Live's native audio output.
+ */
+function analyzeAudioToVisemes(samples, sampleRate, startOffsetMs) {
+  const windowMs = 60;
+  const maxMergedMs = 150;
+  const windowSamples = Math.max(1, Math.round((sampleRate * windowMs) / 1000));
+  const rawSegments = [];
+
+  for (let offset = 0; offset < samples.length; offset += windowSamples) {
+    const end = Math.min(samples.length, offset + windowSamples);
+    const count = end - offset;
+    if (count <= 0) break;
+
+    let sumSq = 0;
+    let diffSumSq = 0;
+    let zeroCrossings = 0;
+    let prev = samples[offset];
+
+    for (let i = offset; i < end; i += 1) {
+      const s = samples[i];
+      sumSq += s * s;
+      const diff = s - prev;
+      diffSumSq += diff * diff;
+      if ((s >= 0 && prev < 0) || (s < 0 && prev >= 0)) {
+        zeroCrossings += 1;
+      }
+      prev = s;
+    }
+
+    const rms = Math.sqrt(sumSq / count);
+    const diffRms = Math.sqrt(diffSumSq / count);
+    const zcr = zeroCrossings / count;
+    const hfRatio = rms > 1e-5 ? diffRms / rms : 0;
+
+    // Track rolling speech peak so quiet and loud voices both animate clearly
+    if (rms > 0.015) {
+      speechPeakRms = Math.max(0.05, speechPeakRms * 0.94 + rms * 0.06, rms * 0.85);
+    }
+    const normRms = rms / Math.max(0.05, speechPeakRms);
+
+    let viseme = 'sil';
+    if (rms < 0.008 || normRms < 0.08) {
+      viseme = 'sil';
+    } else if (zcr > 0.25) {
+      viseme = 'SS';
+    } else if (zcr > 0.16) {
+      viseme = normRms > 0.38 ? 'CH' : 'FF';
+    } else if (normRms > 0.62) {
+      viseme = 'aa';
+    } else if (normRms > 0.4) {
+      viseme = hfRatio > 0.45 ? 'E' : 'O';
+    } else if (normRms > 0.2) {
+      viseme = hfRatio > 0.45 ? 'I' : 'U';
+    } else {
+      viseme = hfRatio > 0.42 ? 'DD' : 'PP';
+    }
+
+    const segStartMs = startOffsetMs + (offset / sampleRate) * 1000;
+    const segDurMs = (count / sampleRate) * 1000;
+
+    const prevSeg = rawSegments[rawSegments.length - 1];
+    if (prevSeg && prevSeg.viseme === viseme && prevSeg.duration + segDurMs <= maxMergedMs) {
+      prevSeg.duration += segDurMs;
+    } else {
+      rawSegments.push({ viseme, time: segStartMs, duration: segDurMs });
+    }
+  }
+
+  const visemes = [];
+  const vtimes = [];
+  const vdurations = [];
+  for (const seg of rawSegments) {
+    visemes.push(seg.viseme);
+    vtimes.push(seg.time);
+    vdurations.push(seg.duration);
+  }
+
+  return { visemes, vtimes, vdurations };
+}
+
+function buildFallbackAvatar() {
+  if (!head?.scene || !head?.camera || !head?.renderer) return;
+
+  fallbackBanner.classList.remove('hidden');
+
+  // Position camera comfortably in front of the stylized bust
+  head.camera.position.set(0, 1.48, 2.35);
+  if (head.controls) {
+    head.controls.target.set(0, 1.45, 0);
+    head.controls.update();
+  } else {
+    head.camera.lookAt(0, 1.45, 0);
+  }
+
+  const group = new THREE.Group();
+  group.position.set(0, 1.42, 0);
+
+  const bodyMat = new THREE.MeshStandardMaterial({
+    color: 0x3b82f6,
+    roughness: 0.28,
+    metalness: 0.35
+  });
+  const headMat = new THREE.MeshStandardMaterial({
+    color: 0xe2e8f0,
+    roughness: 0.25,
+    metalness: 0.15
+  });
+  const eyeMat = new THREE.MeshStandardMaterial({
+    color: 0x0f172a,
+    emissive: 0x38bdf8,
+    emissiveIntensity: 0.75,
+    roughness: 0.2
+  });
+  const mouthMat = new THREE.MeshStandardMaterial({
+    color: 0x38bdf8,
+    emissive: 0x38bdf8,
+    emissiveIntensity: 0.9,
+    roughness: 0.2
+  });
+  const ringMat = new THREE.MeshBasicMaterial({
+    color: 0x38bdf8,
+    transparent: true,
+    opacity: 0.45
+  });
+
+  // Shoulders / torso
+  const torsoGeo = new THREE.CapsuleGeometry(0.14, 0.14, 12, 24);
+  const torso = new THREE.Mesh(torsoGeo, bodyMat);
+  torso.position.set(0, -0.22, 0);
+  torso.scale.set(1.15, 0.85, 0.72);
+  group.add(torso);
+
+  // Head
+  const headGeo = new THREE.SphereGeometry(0.145, 32, 32);
+  const headMesh = new THREE.Mesh(headGeo, headMat);
+  headMesh.position.set(0, 0.04, 0);
+  headMesh.scale.set(0.92, 1.05, 0.95);
+  group.add(headMesh);
+
+  // Eyes
+  const eyeGeo = new THREE.SphereGeometry(0.018, 16, 16);
+  const leftEye = new THREE.Mesh(eyeGeo, eyeMat);
+  leftEye.position.set(-0.046, 0.065, 0.128);
+  const rightEye = new THREE.Mesh(eyeGeo, eyeMat);
+  rightEye.position.set(0.046, 0.065, 0.128);
+  group.add(leftEye, rightEye);
+
+  // Mouth indicator bar that scales vertically with speech energy
+  const mouthGeo = new THREE.CapsuleGeometry(0.012, 0.036, 8, 16);
+  const mouth = new THREE.Mesh(mouthGeo, mouthMat);
+  mouth.rotation.z = Math.PI / 2;
+  mouth.position.set(0, -0.015, 0.132);
+  group.add(mouth);
+  fallbackMouthMesh = mouth;
+
+  // Ambient halo ring
+  const ringGeo = new THREE.TorusGeometry(0.22, 0.006, 12, 48);
+  const ring = new THREE.Mesh(ringGeo, ringMat);
+  ring.position.set(0, 0.02, -0.04);
+  group.add(ring);
+  fallbackRingMesh = ring;
+
+  head.scene.add(group);
+  fallbackGroup = group;
+
+  const startTime = performance.now();
+  const renderFallback = (now) => {
+    fallbackRafId = requestAnimationFrame(renderFallback);
+    const t = (now - startTime) * 0.001;
+
+    group.position.y = 1.42 + Math.sin(t * 1.8) * 0.012;
+    group.rotation.y = Math.sin(t * 0.7) * 0.08;
+
+    if (fallbackMouthMesh) {
+      const openScale = 1 + fallbackSpeechEnergy * 2.6;
+      fallbackMouthMesh.scale.set(openScale, 1 + fallbackSpeechEnergy * 0.4, 1);
+      fallbackSpeechEnergy *= 0.84;
+    }
+
+    if (fallbackRingMesh) {
+      fallbackRingMesh.rotation.z = t * 0.4;
+      fallbackRingMesh.rotation.x = Math.sin(t * 0.9) * 0.18;
+    }
+
+    head.renderer.render(head.scene, head.camera);
+  };
+
+  fallbackRafId = requestAnimationFrame(renderFallback);
+}
+
+async function checkAssetExists(url) {
+  try {
+    const response = await fetch(url, { method: 'HEAD' });
+    if (!response.ok) return false;
+    const contentType = response.headers.get('content-type') || '';
+    if (contentType.includes('text/html')) {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function createArcReactorBackdrop() {
+  if (!head?.scene) return;
+
+  const group = new THREE.Group();
+  // Position subtly behind Jarvis's chest/shoulders in upper-body framing
+  group.position.set(0, 1.24, -0.28);
+
+  const outerGeo = new THREE.RingGeometry(0.28, 0.305, 48);
+  const outerMat = new THREE.MeshBasicMaterial({
+    color: 0x22d3ee,
+    transparent: true,
+    opacity: 0.42,
+    side: THREE.DoubleSide
+  });
+  const outerRing = new THREE.Mesh(outerGeo, outerMat);
+
+  const innerGeo = new THREE.RingGeometry(0.19, 0.21, 6);
+  const innerMat = new THREE.MeshBasicMaterial({
+    color: 0xfbbf24,
+    transparent: true,
+    opacity: 0.36,
+    side: THREE.DoubleSide
+  });
+  const innerRing = new THREE.Mesh(innerGeo, innerMat);
+
+  const ticksGeo = new THREE.TorusGeometry(0.245, 0.004, 8, 36);
+  const ticksMat = new THREE.MeshBasicMaterial({
+    color: 0x67e8f9,
+    transparent: true,
+    opacity: 0.32
+  });
+  const midTorus = new THREE.Mesh(ticksGeo, ticksMat);
+
+  group.add(outerRing, innerRing, midTorus);
+
+  // 3D Glossy Holographic Disc + Sweep strictly BEHIND Jarvis (z = -0.39, depthTest: true)
+  glossyDiscMat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthTest: true,
+    depthWrite: false,
+    uniforms: {
+      uGlow: { value: 0.0 },
+      uSweep: { value: 1.5 },
+      uTime: { value: 0.0 }
+    },
+    vertexShader: `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform float uGlow;
+      uniform float uSweep;
+      uniform float uTime;
+      varying vec2 vUv;
+      void main() {
+        vec2 p = vUv * 2.0 - 1.0;
+        float r = length(p);
+        if (r > 1.0) discard;
+
+        float softEdge = smoothstep(1.0, 0.25, r);
+        float rimGloss = smoothstep(0.62, 0.92, r) * smoothstep(1.0, 0.88, r);
+        float diag = p.x * 0.72 + p.y * 0.72;
+        float sweepBand = exp(-pow((diag - uSweep) * 5.2, 2.0));
+
+        vec3 baseAura = mix(vec3(0.06, 0.65, 0.92), vec3(0.98, 0.75, 0.24), rimGloss * 0.65);
+        vec3 color = baseAura * (0.45 * softEdge + 0.85 * rimGloss) + vec3(0.92, 0.98, 1.0) * sweepBand * 1.15;
+        float alpha = (0.38 * softEdge + 0.42 * rimGloss + 0.55 * sweepBand * softEdge) * uGlow;
+        gl_FragColor = vec4(color, clamp(alpha, 0.0, 0.88));
+      }
+    `
+  });
+  const glossyDisc = new THREE.Mesh(new THREE.CircleGeometry(0.36, 48), glossyDiscMat);
+  glossyDisc.position.set(0, 0.03, -0.11);
+  glossyDisc.renderOrder = -12;
+  group.add(glossyDisc);
+
+  head.scene.add(group);
+
+  // 3D Burning Rocket positioned strictly BEHIND Jarvis (z = -0.35, occluded cleanly by avatar)
+  const rocket = new THREE.Group();
+  rocket.name = 'JarvisRocket3D';
+  rocket.visible = false;
+  rocket.renderOrder = -10;
+
+  const hullMat = new THREE.MeshStandardMaterial({
+    color: 0xe2e8f0,
+    roughness: 0.25,
+    metalness: 0.75
+  });
+  const redMat = new THREE.MeshStandardMaterial({
+    color: 0xef4444,
+    roughness: 0.3,
+    metalness: 0.35
+  });
+  const bodyMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.017, 0.020, 0.072, 16), hullMat);
+  const noseMesh = new THREE.Mesh(new THREE.ConeGeometry(0.017, 0.032, 16), redMat);
+  noseMesh.position.y = 0.052;
+
+  const porthole = new THREE.Mesh(
+    new THREE.SphereGeometry(0.0085, 12, 12),
+    new THREE.MeshBasicMaterial({ color: 0x22d3ee })
+  );
+  porthole.position.set(0, 0.012, 0.014);
+
+  const finGeo = new THREE.BoxGeometry(0.022, 0.024, 0.004);
+  const leftFin = new THREE.Mesh(finGeo, redMat);
+  leftFin.position.set(-0.022, -0.024, 0);
+  leftFin.rotation.z = 0.42;
+  const rightFin = new THREE.Mesh(finGeo, redMat);
+  rightFin.position.set(0.022, -0.024, 0);
+  rightFin.rotation.z = -0.42;
+
+  const flameOuterMat = new THREE.MeshBasicMaterial({
+    color: 0xf97316,
+    transparent: true,
+    opacity: 0.92
+  });
+  const flameOuter = new THREE.Mesh(new THREE.ConeGeometry(0.019, 0.068, 14), flameOuterMat);
+  flameOuter.rotation.x = Math.PI;
+  flameOuter.position.y = -0.068;
+
+  const flameInnerMat = new THREE.MeshBasicMaterial({
+    color: 0xfef08a,
+    transparent: true,
+    opacity: 0.98
+  });
+  const flameInner = new THREE.Mesh(new THREE.ConeGeometry(0.010, 0.044, 12), flameInnerMat);
+  flameInner.rotation.x = Math.PI;
+  flameInner.position.y = -0.058;
+
+  rocketSparks = [];
+  for (let i = 0; i < 6; i += 1) {
+    const spark = new THREE.Mesh(
+      new THREE.SphereGeometry(0.0045 + (i % 2) * 0.002, 8, 8),
+      new THREE.MeshBasicMaterial({
+        color: i % 2 === 0 ? 0xfbbf24 : 0xfb7185,
+        transparent: true,
+        opacity: 0.85
+      })
+    );
+    spark.position.set(((i % 3) - 1) * 0.008, -0.095 - i * 0.022, 0);
+    rocketSparks.push(spark);
+    rocket.add(spark);
+  }
+
+  rocket.add(bodyMesh, noseMesh, porthole, leftFin, rightFin, flameOuter, flameInner);
+  head.scene.add(rocket);
+
+  rocket3DGroup = rocket;
+  rocketFlameOuter = flameOuter;
+  rocketFlameInner = flameInner;
+  arcReactorGroup = group;
+  arcReactorOuter = outerRing;
+  arcReactorInner = innerRing;
+}
+
+function applyBlackHairToHeadMaterial(mat) {
+  mat.color.setHex(0xd89d76);
+  mat.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        '#include <common>\nvarying vec3 vHeadRestPos;'
+      )
+      .replace(
+        '#include <begin_vertex>',
+        '#include <begin_vertex>\nvHeadRestPos = position;'
+      );
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        '#include <common>\nvarying vec3 vHeadRestPos;'
+      )
+      .replace(
+        '#include <map_fragment>',
+        `#include <map_fragment>
+        // Turn hair and eyebrows sleek jet-black while preserving natural Indian skin tone
+        float texLuma = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
+        bool isCrownHair = vHeadRestPos.y > 1.734;
+        bool isBackHair = (vHeadRestPos.y > 1.645) && (vHeadRestPos.z < -0.022);
+        bool isDarkBrowOrSideHair = (vHeadRestPos.y > 1.675) && (texLuma < 0.34);
+        if (isCrownHair || isBackHair || isDarkBrowOrSideHair) {
+          diffuseColor.rgb *= 0.13;
+        }`
+      );
+  };
+  mat.customProgramCacheKey = () => 'jarvis-black-hair-v1';
+  mat.needsUpdate = true;
+}
+
+function attachOwnerGlassesToHead() {
+  if (!head?.armature) return;
+  const headBone = head.armature.getObjectByName('Head');
+  const leftEye = head.armature.getObjectByName('LeftEye');
+  const rightEye = head.armature.getObjectByName('RightEye');
+  if (!headBone || !leftEye || !rightEye) return;
+
+  head.armature.updateMatrixWorld(true);
+  const lWorld = new THREE.Vector3();
+  const rWorld = new THREE.Vector3();
+  leftEye.getWorldPosition(lWorld);
+  rightEye.getWorldPosition(rWorld);
+
+  const lLocal = headBone.worldToLocal(lWorld.clone());
+  const rLocal = headBone.worldToLocal(rWorld.clone());
+  const eyeDist = Math.max(0.04, lLocal.distanceTo(rLocal));
+  const mid = new THREE.Vector3().addVectors(lLocal, rLocal).multiplyScalar(0.5);
+
+  const glasses = new THREE.Group();
+  glasses.name = 'OwnerGlasses';
+  glasses.position.set(mid.x, mid.y - eyeDist * 0.02, mid.z + eyeDist * 0.49);
+
+  const frameMat = new THREE.MeshStandardMaterial({
+    color: 0x0b0f17,
+    roughness: 0.25,
+    metalness: 0.65
+  });
+  const lensMat = new THREE.MeshBasicMaterial({
+    color: 0x93c5fd,
+    transparent: true,
+    opacity: 0.16,
+    side: THREE.DoubleSide
+  });
+
+  // Large circular frames (noticeably bigger round glasses)
+  const radius = eyeDist * 0.42;
+  const tubeRadius = eyeDist * 0.030;
+  const halfSep = eyeDist * 0.56;
+
+  const makeRoundRim = (cx) => {
+    const rim = new THREE.Group();
+    rim.position.set(cx, 0, 0);
+
+    const frame = new THREE.Mesh(
+      new THREE.TorusGeometry(radius, tubeRadius, 14, 36),
+      frameMat
+    );
+    const lens = new THREE.Mesh(
+      new THREE.CircleGeometry(radius - tubeRadius * 0.35, 36),
+      lensMat
+    );
+
+    rim.add(frame, lens);
+    return rim;
+  };
+
+  const bridgeSpan = Math.max(0.004, halfSep - radius + tubeRadius * 0.4);
+  const bridge = new THREE.Mesh(
+    new THREE.TorusGeometry(bridgeSpan, tubeRadius * 0.85, 10, 20, Math.PI),
+    frameMat
+  );
+  bridge.position.set(0, radius * 0.12, 0);
+
+  const templeLen = eyeDist * 1.45;
+  const leftTemple = new THREE.Mesh(
+    new THREE.BoxGeometry(tubeRadius * 1.5, tubeRadius * 1.6, templeLen),
+    frameMat
+  );
+  leftTemple.position.set(-halfSep - radius + tubeRadius * 0.4, radius * 0.14, -templeLen * 0.5);
+
+  const rightTemple = new THREE.Mesh(
+    new THREE.BoxGeometry(tubeRadius * 1.5, tubeRadius * 1.6, templeLen),
+    frameMat
+  );
+  rightTemple.position.set(halfSep + radius - tubeRadius * 0.4, radius * 0.14, -templeLen * 0.5);
+
+  glasses.add(makeRoundRim(-halfSep), makeRoundRim(halfSep), bridge, leftTemple, rightTemple);
+  headBone.add(glasses);
+}
+
+function applyOpenJacketToOutfitMaterial(mat) {
+  mat.color.setHex(0xffffff);
+  mat.roughness = 0.72;
+  mat.metalness = 0.12;
+  mat.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        '#include <common>\nvarying vec3 vJacketRestPos;'
+      )
+      .replace(
+        '#include <begin_vertex>',
+        '#include <begin_vertex>\nvJacketRestPos = position;'
+      );
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        '#include <common>\nvarying vec3 vJacketRestPos;'
+      )
+      .replace(
+        '#include <map_fragment>',
+        `#include <map_fragment>
+        // Render an open jet-black jacket with a crisp white t-shirt visible down the center chest
+        float openHalfWidth = 0.064 + clamp((vJacketRestPos.y - 1.22) * 0.14, 0.0, 0.036);
+        float absX = abs(vJacketRestPos.x);
+        bool inFrontOpen = (vJacketRestPos.z > 0.015) && (absX < openHalfWidth);
+        bool onLapelSeam = (vJacketRestPos.z > 0.015) && (absX >= openHalfWidth) && (absX < openHalfWidth + 0.012);
+        if (inFrontOpen) {
+          diffuseColor.rgb = vec3(0.96, 0.97, 0.99);
+        } else if (onLapelSeam) {
+          diffuseColor.rgb = vec3(0.085, 0.09, 0.11);
+        } else {
+          diffuseColor.rgb = vec3(0.032, 0.034, 0.042);
+        }`
+      );
+  };
+  mat.customProgramCacheKey = () => 'jarvis-open-black-jacket-v2';
+  mat.needsUpdate = true;
+}
+
+function attachOpenJacketLapels() {
+  if (!head?.armature) return;
+  const spine2 = head.armature.getObjectByName('Spine2');
+  const neck = head.armature.getObjectByName('Neck');
+  if (!spine2 || !neck) return;
+
+  head.armature.updateMatrixWorld(true);
+  const neckWorld = new THREE.Vector3();
+  neck.getWorldPosition(neckWorld);
+  const neckLocal = spine2.worldToLocal(neckWorld.clone());
+
+  const jacketGroup = new THREE.Group();
+  jacketGroup.name = 'OpenJacketLapels';
+
+  const jacketMat = new THREE.MeshStandardMaterial({
+    color: 0x0b0d12,
+    roughness: 0.58,
+    metalness: 0.16
+  });
+
+  // Raised stand collar around sides/back of neck leaving front open for the white t-shirt
+  const collar = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.078, 0.084, 0.045, 24, 1, true, Math.PI * 0.28, Math.PI * 1.44),
+    new THREE.MeshStandardMaterial({
+      color: 0x0b0d12,
+      roughness: 0.58,
+      metalness: 0.16,
+      side: THREE.DoubleSide
+    })
+  );
+  collar.position.set(neckLocal.x, neckLocal.y - 0.015, neckLocal.z + 0.01);
+
+  // Subtle folded front lapels framing the white t-shirt opening
+  const makeLapel = (side) => {
+    const lapel = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.15, 0.014), jacketMat);
+    lapel.position.set(
+      neckLocal.x + side * 0.078,
+      neckLocal.y - 0.115,
+      neckLocal.z + 0.112
+    );
+    lapel.rotation.set(0.14, side * -0.26, side * 0.16);
+    return lapel;
+  };
+
+  jacketGroup.add(collar, makeLapel(-1), makeLapel(1));
+  spine2.add(jacketGroup);
+}
+
+async function initAvatar() {
+  head = new TalkingHead(avatarContainer, {
+    lipsyncModules: ['en'],
+    cameraView: 'upper',
+    cameraDistance: 0.42,
+    cameraY: -0.01,
+    cameraRotateEnable: false,
+    cameraPanEnable: false,
+    cameraZoomEnable: false,
+    modelPixelRatio: 1,
+    modelFPS: 18,
+    avatarMood: 'happy',
+    avatarIdleEyeContact: 0.45,
+    avatarSpeakingEyeContact: 0.75,
+    lightAmbientColor: 0xffffff,
+    lightAmbientIntensity: 2.35,
+    lightDirectColor: 0xfef3c7,
+    lightDirectIntensity: 26,
+    lightSpotColor: 0x22d3ee,
+    lightSpotIntensity: 0,
+    update: (dt) => {
+      const step = dt * 0.001;
+      const now = performance.now();
+
+      if (arcReactorGroup) {
+        if (arcReactorOuter) arcReactorOuter.rotation.z += step * (isSpeaking ? 1.4 : 0.45);
+        if (arcReactorInner) arcReactorInner.rotation.z -= step * (isSpeaking ? 1.9 : 0.7);
+        const pulse = isSpeaking ? 1.05 + Math.sin(now * 0.01) * 0.05 : 1.0;
+        arcReactorGroup.scale.setScalar(pulse);
+      }
+
+      if (glossyDiscMat) {
+        const target = isSpeaking ? 1.0 : glossyTargetGlow;
+        glossyCurrentGlow += (target - glossyCurrentGlow) * Math.min(1, step * 7.5);
+        if (glossySweepProgress < 1.35) {
+          glossySweepProgress += step * 1.65;
+        }
+        glossyDiscMat.uniforms.uGlow.value = glossyCurrentGlow;
+        glossyDiscMat.uniforms.uSweep.value = glossySweepProgress;
+        glossyDiscMat.uniforms.uTime.value = now * 0.001;
+      }
+
+      if (rocket3DGroup && rocketActive) {
+        rocketElapsed += step;
+        const duration = 1.65;
+        const t = Math.min(1, rocketElapsed / duration);
+        const eased = 1 - Math.pow(1 - t, 2.2);
+
+        // Arc smoothly BEHIND Jarvis from lower chest/flank up past his shoulder/head
+        const rx = -0.15 + eased * 0.31;
+        const ry = 0.94 + eased * 0.68;
+        rocket3DGroup.position.set(rx, ry, -0.35);
+        rocket3DGroup.rotation.z = -0.26 + eased * 0.06;
+
+        const flicker = 0.85 + Math.sin(now * 0.065) * 0.25;
+        if (rocketFlameOuter) {
+          rocketFlameOuter.scale.set(0.95 + Math.cos(now * 0.08) * 0.14, flicker, 1);
+        }
+        if (rocketFlameInner) {
+          rocketFlameInner.scale.set(1, 0.9 + Math.sin(now * 0.09) * 0.22, 1);
+        }
+        for (let i = 0; i < rocketSparks.length; i += 1) {
+          const sp = rocketSparks[i];
+          const phase = ((now * 0.008) + i * 0.31) % 1;
+          sp.position.y = -0.075 - phase * 0.14;
+          sp.position.x = Math.sin(now * 0.02 + i * 2.1) * 0.012;
+          sp.material.opacity = (1 - phase) * (1 - t * 0.5);
+        }
+
+        if (t >= 1) {
+          rocketActive = false;
+          rocket3DGroup.visible = false;
+        }
+      }
+    }
+  });
+
+  // Ensure WebGL clear alpha is fully transparent
+  head.renderer.setClearColor(0x000000, 0);
+
+  const hasCustomAvatar = await checkAssetExists('./avatar.glb');
+  if (hasCustomAvatar) {
+    try {
+      await head.showAvatar({
+        url: './avatar.glb',
+        body: 'M',
+        avatarMood: 'happy',
+        lipsyncLang: 'en'
+      });
+      hasRealAvatar = true;
+      createArcReactorBackdrop();
+      fallbackBanner.classList.add('hidden');
+      head.start();
+      return;
+    } catch (err) {
+      console.warn('[Renderer] Could not load ./avatar.glb:', err);
+    }
+  }
+
+  const hasBoyDefault = await checkAssetExists('./boy-default.glb');
+  if (hasBoyDefault) {
+    try {
+      await head.showAvatar({
+        url: './boy-default.glb',
+        body: 'M',
+        avatarMood: 'happy',
+        lipsyncLang: 'en',
+        retarget: {
+          Neck: { z: -0.01, rx: -0.15 },
+          Neck1: { z: -0.01, rx: -0.15 },
+          Neck2: { z: -0.01, rx: -0.15 },
+          LeftShoulder: { rz: -0.3 },
+          RightShoulder: { rz: 0.3 },
+          scaleToEyesLevel: 1.0,
+          origin: { y: -0.1 }
+        },
+        baseline: {
+          headRotateX: -0.04,
+          eyeBlinkLeft: 0.05,
+          eyeBlinkRight: 0.05
+        }
+      });
+      hasRealAvatar = true;
+      // Match owner Pranav's appearance: black hair, warm Indian complexion, black open jacket + white t-shirt, big round glasses
+      head.armature?.traverse((obj) => {
+        if (!obj.isMesh || !obj.material) return;
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        for (const mat of mats) {
+          if (mat.name === 'AvatarHead') {
+            applyBlackHairToHeadMaterial(mat);
+          } else if (mat.name === 'AvatarBody') {
+            mat.color.setHex(0xd89d76);
+          } else if (mat.name === 'outfit_top') {
+            applyOpenJacketToOutfitMaterial(mat);
+          } else if (mat.name === 'outfit_bottom') {
+            mat.color.setHex(0x1e293b);
+          }
+        }
+      });
+      attachOwnerGlassesToHead();
+      attachOpenJacketLapels();
+      createArcReactorBackdrop();
+      fallbackBanner.classList.add('hidden');
+      head.start();
+      return;
+    } catch (err) {
+      console.warn('[Renderer] Could not load ./boy-default.glb:', err);
+    }
+  }
+
+  buildFallbackAvatar();
+}
+
+function updateUiState() {
+  statusDot.classList.remove('connecting', 'connected', 'speaking');
+  btnConnect.classList.remove('connected');
+
+  if (isConnecting) {
+    statusDot.classList.add('connecting');
+    statusDot.title = 'Connecting...';
+    btnConnectLabel.textContent = 'Connecting...';
+    btnConnect.disabled = true;
+    btnMic.disabled = true;
+    btnCamera.disabled = true;
+  } else if (isConnected) {
+    statusDot.classList.add(isSpeaking ? 'speaking' : 'connected');
+    statusDot.title = isSpeaking ? 'Speaking' : 'Connected';
+    btnConnectLabel.textContent = 'Disconnect';
+    btnConnect.classList.add('connected');
+    btnConnect.disabled = false;
+    btnMic.disabled = false;
+    btnCamera.disabled = false;
+  } else {
+    statusDot.title = 'Disconnected';
+    btnConnectLabel.textContent = 'Connect';
+    btnConnect.disabled = false;
+    btnMic.disabled = true;
+    btnCamera.disabled = true;
+  }
+
+  btnCamera.classList.toggle('active', isCameraOn);
+  btnCamera.setAttribute('aria-pressed', String(isCameraOn));
+  btnCamera.title = isCameraOn ? 'Turn Camera Off' : 'Turn Camera On (Face & Product Vision)';
+
+  btnMic.classList.toggle('muted', isMuted);
+  btnMic.setAttribute('aria-pressed', String(isMuted));
+  btnMic.title = isMuted ? 'Unmute Microphone' : 'Mute Microphone';
+  iconMicOn.classList.toggle('hidden', isMuted);
+  iconMicOff.classList.toggle('hidden', !isMuted);
+}
+
+/**
+ * Resample Float32 PCM from Gemini's 24kHz stream to the AudioContext's native
+ * hardware sample rate and convert to signed 16-bit PCM for TalkingHead's worklet.
+ */
+function resampleFloat32ToInt16(samples, srcRate, dstRate) {
+  if (!dstRate || srcRate === dstRate) {
+    const out = new Int16Array(samples.length);
+    for (let i = 0; i < samples.length; i += 1) {
+      const clamped = Math.max(-1, Math.min(1, samples[i]));
+      out[i] = clamped < 0 ? Math.round(clamped * 32768) : Math.round(clamped * 32767);
+    }
+    return out;
+  }
+
+  const ratio = srcRate / dstRate;
+  const outLength = Math.max(1, Math.round(samples.length / ratio));
+  const out = new Int16Array(outLength);
+  const lastIndex = samples.length - 1;
+
+  for (let i = 0; i < outLength; i += 1) {
+    const srcPos = i * ratio;
+    const idx = Math.floor(srcPos);
+    const frac = srcPos - idx;
+    const s0 = samples[Math.min(idx, lastIndex)];
+    const s1 = samples[Math.min(idx + 1, lastIndex)];
+    const interp = s0 + (s1 - s0) * frac;
+    const clamped = Math.max(-1, Math.min(1, interp));
+    out[i] = clamped < 0 ? Math.round(clamped * 32768) : Math.round(clamped * 32767);
+  }
+
+  return out;
+}
+
+function resetAudioPlaybackBuffer() {
+  prebufferChunks = [];
+  prebufferMs = 0;
+  hasStartedUtteranceStream = false;
+}
+
+function pushAudioAndVisemes(float32Samples, sampleRate) {
+  if (!head?.isStreaming) return;
+
+  // Keep viseme timestamps aligned with TalkingHead's live playback clock
+  if (head.isSpeaking && head.streamAudioStartTime !== null) {
+    const liveElapsedMs = Math.max(0, head.animClock - head.streamAudioStartTime);
+    if (utteranceClockMs < liveElapsedMs) {
+      utteranceClockMs = liveElapsedMs;
+    }
+  }
+
+  const { visemes, vtimes, vdurations } = analyzeAudioToVisemes(
+    float32Samples,
+    sampleRate,
+    utteranceClockMs
+  );
+
+  utteranceClockMs += (float32Samples.length / sampleRate) * 1000;
+
+  const targetRate = head.audioCtx?.sampleRate || sampleRate;
+  const pcm16Audio = resampleFloat32ToInt16(float32Samples, sampleRate, targetRate);
+
+  head.streamAudio({
+    audio: pcm16Audio,
+    visemes,
+    vtimes,
+    vdurations
+  });
+}
+
+function flushPrebuffer() {
+  if (prebufferChunks.length === 0) return;
+  let totalSamples = 0;
+  for (const chunk of prebufferChunks) {
+    totalSamples += chunk.length;
+  }
+
+  const merged = new Float32Array(totalSamples);
+  let offset = 0;
+  for (const chunk of prebufferChunks) {
+    merged.set(chunk, offset);
+    offset += chunk.length;
+  }
+
+  const sr = prebufferSampleRate;
+  prebufferChunks = [];
+  prebufferMs = 0;
+  hasStartedUtteranceStream = true;
+
+  pushAudioAndVisemes(merged, sr);
+}
+
+function triggerHandGesture(name, durSec = 2.6, mirror = false) {
+  if (!hasRealAvatar || !head?.armature) return;
+  try {
+    head.playGesture(name, durSec, mirror, 650);
+  } catch (err) {
+    console.warn('[Renderer] Gesture error:', err);
+  }
+}
+
+function startSpeakingGestures() {
+  stopSpeakingGestures();
+  if (!hasRealAvatar || !head?.armature) return;
+
+  const gestureSequence = ['side', 'index', 'ok', 'handup', 'thumbup'];
+  const playNext = () => {
+    if (!isSpeaking) return;
+    const gesture = gestureSequence[speakingGestureIndex % gestureSequence.length];
+    const mirror = speakingGestureIndex % 2 === 1;
+    speakingGestureIndex += 1;
+    triggerHandGesture(gesture, 2.2, mirror);
+    speakingGestureTimer = window.setTimeout(playNext, 2600);
+  };
+
+  // Start a subtle conversational gesture shortly after speech begins
+  speakingGestureTimer = window.setTimeout(playNext, 350);
+}
+
+function stopSpeakingGestures() {
+  if (speakingGestureTimer !== null) {
+    clearTimeout(speakingGestureTimer);
+    speakingGestureTimer = null;
+  }
+  if (hasRealAvatar && head?.armature) {
+    try {
+      head.stopGesture(650);
+    } catch {
+      // Ignore stop errors
+    }
+  }
+}
+
+const geminiClient = new GeminiLiveClient({
+  onStatusChange: (status, detail) => {
+    if (status === 'connecting') {
+      isConnecting = true;
+      isConnected = false;
+    } else if (status === 'reconnecting') {
+      // Keep stream & UI active during seamless background session resumption
+      isConnecting = false;
+      isConnected = true;
+      statusDot.classList.remove('connected', 'speaking');
+      statusDot.classList.add('connecting');
+      statusDot.title = 'Refreshing live session...';
+      return;
+    } else if (status === 'connected') {
+      isConnecting = false;
+      isConnected = true;
+      if (detail !== 'resumed' && !hasGreetedThisLaunch) {
+        hasGreetedThisLaunch = true;
+        // Indian Namaste greeting + Marathi welcome whenever Jarvis opens
+        triggerHandGesture('namaste', 2.6, false);
+        showReactionEmoji('🙏', 'Namaste Sir', 3400);
+        triggerGlossyRocketFx(true, 2600);
+        window.setTimeout(() => {
+          if (isConnected) {
+            geminiClient.sendText(
+              '[STARTUP GREETING]: Greet Pranav sir immediately on opening by saying ONLY this exact welcome sentence once warmly: "Namaste Pranav sir. मी तुमची काय मदत करू शकतो?"'
+            );
+          }
+        }, 260);
+      }
+    } else {
+      isConnecting = false;
+      isConnected = false;
+      isSpeaking = false;
+      isCameraOn = false;
+      clearGlossyRocketFx();
+      cameraPreview.srcObject = null;
+      cameraPreview.classList.add('hidden');
+      utteranceClockMs = 0;
+      stopSpeakingGestures();
+      resetAudioPlaybackBuffer();
+      if (head?.isStreaming) {
+        head.streamStop();
+      }
+      if (detail && detail !== 'Disconnected') {
+        showToast(detail);
+      }
+    }
+    updateUiState();
+  },
+  onAudio: (float32Samples, sampleRate) => {
+    // Update fallback placeholder speech energy
+    let sumSq = 0;
+    for (let i = 0; i < float32Samples.length; i += 8) {
+      const s = float32Samples[i];
+      sumSq += s * s;
+    }
+    const rms = Math.sqrt(sumSq / Math.max(1, Math.ceil(float32Samples.length / 8)));
+    fallbackSpeechEnergy = Math.min(1, Math.max(fallbackSpeechEnergy, rms * 3.5));
+
+    if (!head?.isStreaming) return;
+
+    if (!hasStartedUtteranceStream) {
+      prebufferChunks.push(float32Samples);
+      prebufferSampleRate = sampleRate;
+      prebufferMs += (float32Samples.length / sampleRate) * 1000;
+      if (prebufferMs >= INITIAL_JITTER_BUFFER_MS) {
+        flushPrebuffer();
+      }
+      return;
+    }
+
+    pushAudioAndVisemes(float32Samples, sampleRate);
+  },
+  onInterrupt: () => {
+    utteranceClockMs = 0;
+    speechPeakRms = 0.08;
+    fallbackSpeechEnergy = 0;
+    turnTranscriptBuffer = '';
+    turnHadExplicitEmoji = false;
+    isSpeaking = false;
+    clearGlossyRocketFx();
+    stopSpeakingGestures();
+    resetAudioPlaybackBuffer();
+    geminiClient.setAvatarSpeaking(false);
+    if (head?.isStreaming) {
+      head.streamInterrupt();
+    }
+    updateUiState();
+  },
+  onTranscript: (chunkText) => {
+    turnTranscriptBuffer += ` ${chunkText}`;
+    if (!turnHadExplicitEmoji) {
+      const match = detectContextualEmojiFromTranscript(turnTranscriptBuffer);
+      if (match) {
+        showReactionEmoji(match.emoji, match.label, 3200);
+      }
+    }
+  },
+  onTurnComplete: () => {
+    turnTranscriptBuffer = '';
+    turnHadExplicitEmoji = false;
+    flushPrebuffer();
+    hasStartedUtteranceStream = false;
+    if (head?.isStreaming) {
+      head.streamNotifyEnd();
+    }
+  },
+  onToolCall: async (call) => {
+    if (call.name === 'react_with_emoji') {
+      const emoji = call.args?.emoji || '✨';
+      const label = call.args?.label || '';
+      turnHadExplicitEmoji = true;
+      showReactionEmoji(emoji, label, 3800);
+      return { ok: true, shown: emoji };
+    }
+
+    if (call.name === 'toggle_camera') {
+      try {
+        const active = await geminiClient.setCameraEnabled(Boolean(call.args?.enabled));
+        showReactionEmoji(active ? '📷' : '🖥️', active ? 'Camera ON' : 'Screen ON', 2600);
+        return {
+          ok: true,
+          cameraEnabled: active,
+          message: active ? 'Camera turned on.' : 'Camera turned off.'
+        };
+      } catch (err) {
+        return { ok: false, error: err.message || 'Could not toggle camera.' };
+      }
+    }
+
+    if (!window.electronAPI?.runWindowsTask) {
+      return { ok: false, error: 'Windows task bridge unavailable.' };
+    }
+    const result = await window.electronAPI.runWindowsTask(call.name, call.args);
+    if (result?.ok) {
+      triggerGlossyRocketFx(true, 2600);
+      triggerHandGesture('thumbup', 2.0, false);
+      if (call.name === 'take_screenshot') showReactionEmoji('📸', 'Captured', 2800);
+      else if (call.name === 'open_gmail') showReactionEmoji('📧', 'Gmail', 2600);
+      else if (call.name === 'open_whatsapp_chat') showReactionEmoji('💬', 'WhatsApp', 2600);
+      else if (call.name === 'play_youtube_video') showReactionEmoji('🎬', 'Playing', 2600);
+      else if (call.name === 'list_or_find_files' || call.name === 'open_file_or_folder') {
+        showReactionEmoji('🔍', 'Found!', 2600);
+      } else if (call.name === 'modify_desktop_image') {
+        showReactionEmoji('🎨', 'Modified!', 3000);
+      }
+
+      if (result.message) {
+        showToast(result.message, 3200, true);
+      }
+    } else if (result?.error) {
+      showToast(result.error, 4000, false);
+    }
+    return result;
+  },
+  onCameraChange: (active, stream) => {
+    isCameraOn = Boolean(active);
+    if (active && stream) {
+      cameraPreview.srcObject = stream;
+      cameraPreview.classList.remove('hidden');
+    } else {
+      cameraPreview.srcObject = null;
+      cameraPreview.classList.add('hidden');
+    }
+    updateUiState();
+  },
+  onScreenShareChange: (active) => {
+    screenIndicator.classList.toggle('active', active);
+    screenIndicator.title = active ? 'Screen sharing active' : 'Screen sharing inactive';
+  },
+  onError: (message) => {
+    showToast(message);
+  }
+});
+
+async function handleConnectToggle() {
+  if (isConnected || isConnecting) {
+    stopSpeakingGestures();
+    resetAudioPlaybackBuffer();
+    geminiClient.setAvatarSpeaking(false);
+    geminiClient.disconnect();
+    if (head?.isStreaming) {
+      head.streamStop();
+    }
+    isConnected = false;
+    isConnecting = false;
+    isSpeaking = false;
+    isCameraOn = false;
+    cameraPreview.srcObject = null;
+    cameraPreview.classList.add('hidden');
+    utteranceClockMs = 0;
+    updateUiState();
+    return;
+  }
+
+  const savedKey = (localStorage.getItem(API_KEY_STORAGE_KEY) || '').trim();
+  if (!savedKey) {
+    openApiModal();
+    showToast('Enter your Gemini API key to connect.');
+    return;
+  }
+
+  try {
+    utteranceClockMs = 0;
+    resetAudioPlaybackBuffer();
+    if (head) {
+      await head.streamStart(
+        {
+          lipsyncType: 'visemes',
+          waitForAudioChunks: true
+        },
+        () => {
+          isSpeaking = true;
+          geminiClient.setAvatarSpeaking(true);
+          triggerGlossyRocketFx(true, 2600);
+          startSpeakingGestures();
+          updateUiState();
+        },
+        () => {
+          isSpeaking = false;
+          utteranceClockMs = 0;
+          speechPeakRms = 0.08;
+          if (!glossyTimer) {
+            appEl.classList.remove('is-glossy');
+          }
+          stopSpeakingGestures();
+          resetAudioPlaybackBuffer();
+          geminiClient.setAvatarSpeaking(false);
+          updateUiState();
+        }
+      );
+    }
+
+    await geminiClient.connect(savedKey);
+  } catch (err) {
+    resetAudioPlaybackBuffer();
+    geminiClient.setAvatarSpeaking(false);
+    if (head?.isStreaming) {
+      head.streamStop();
+    }
+    isConnected = false;
+    isConnecting = false;
+    isSpeaking = false;
+    updateUiState();
+    showToast(err.message || 'Unable to connect to Gemini Live.');
+  }
+}
+
+function openApiModal() {
+  apiKeyInput.value = localStorage.getItem(API_KEY_STORAGE_KEY) || '';
+  apiModalBackdrop.classList.remove('hidden');
+  appEl.classList.add('is-modal-open');
+  setMousePassThrough(false);
+  setTimeout(() => apiKeyInput.focus(), 20);
+}
+
+function closeApiModal() {
+  apiModalBackdrop.classList.add('hidden');
+  appEl.classList.remove('is-modal-open');
+}
+
+async function startDragSession(event, captureTarget) {
+  if (event.button !== 0) return;
+  if (!apiModalBackdrop.classList.contains('hidden')) return;
+
+  const myToken = ++dragToken;
+  isDragging = true;
+  dragStartScreenX = event.screenX;
+  dragStartScreenY = event.screenY;
+  dragStartBounds = null;
+  dragCaptureEl = captureTarget;
+  dragCapturePointerId = event.pointerId;
+  appEl.classList.add('is-dragging');
+  setMousePassThrough(false);
+
+  try {
+    captureTarget.setPointerCapture(event.pointerId);
+  } catch {
+    // Ignore capture errors
+  }
+
+  if (window.electronAPI?.getWindowBounds) {
+    const bounds = await window.electronAPI.getWindowBounds();
+    if (myToken === dragToken && isDragging && bounds) {
+      dragStartBounds = bounds;
+    }
+  }
+}
+
+function setGestureBarOpen(open) {
+  const shouldOpen = Boolean(open);
+  gestureBar.classList.toggle('hidden', !shouldOpen);
+  appEl.classList.toggle('is-gesture-open', shouldOpen);
+  btnGesture.classList.toggle('active', shouldOpen);
+  btnGesture.setAttribute('aria-pressed', String(shouldOpen));
+  if (shouldOpen) {
+    setMousePassThrough(false);
+  }
+}
+
+async function handleChatSubmit(event) {
+  event.preventDefault();
+  const text = chatInput.value.trim();
+  if (!text) return;
+
+  if (!isConnected) {
+    const savedKey = (localStorage.getItem(API_KEY_STORAGE_KEY) || '').trim();
+    if (!savedKey) {
+      openApiModal();
+      showToast('Enter your Gemini API key first.');
+      return;
+    }
+    if (!isConnecting) {
+      await handleConnectToggle();
+    }
+    if (!isConnected) return;
+  }
+
+  // Interrupt current speech if user sends a new typed prompt
+  if (isSpeaking && head?.isStreaming) {
+    utteranceClockMs = 0;
+    speechPeakRms = 0.08;
+    head.streamInterrupt();
+  }
+
+  const sent = geminiClient.sendText(text);
+  if (sent) {
+    chatInput.value = '';
+  } else {
+    showToast('Still connecting... try sending again in a moment.');
+  }
+}
+
+async function stepAutoFloat(now) {
+  if (!isAutoFloating) return;
+
+  const modalOpen = !apiModalBackdrop.classList.contains('hidden');
+  const chatFocused = document.activeElement === chatInput;
+  const hovered = appEl.classList.contains('is-hovered');
+
+  if (!isDragging && !modalOpen && !chatFocused && !hovered && floatBounds && floatWorkArea) {
+    const dt = lastFloatTimestamp ? Math.min(60, now - lastFloatTimestamp) : 40;
+    if (dt >= 38) {
+      const speedScale = dt / 16.67;
+
+      floatPosX += floatVx * speedScale;
+      floatPosY += floatVy * speedScale;
+
+      const minX = floatWorkArea.x;
+      const maxX = Math.max(minX, floatWorkArea.x + floatWorkArea.width - floatBounds.width);
+      const minY = floatWorkArea.y;
+      const maxY = Math.max(minY, floatWorkArea.y + floatWorkArea.height - floatBounds.height);
+
+      if (floatPosX <= minX) {
+        floatPosX = minX;
+        floatVx = Math.abs(floatVx);
+      } else if (floatPosX >= maxX) {
+        floatPosX = maxX;
+        floatVx = -Math.abs(floatVx);
+      }
+
+      if (floatPosY <= minY) {
+        floatPosY = minY;
+        floatVy = Math.abs(floatVy);
+      } else if (floatPosY >= maxY) {
+        floatPosY = maxY;
+        floatVy = -Math.abs(floatVy);
+      }
+
+      const rx = Math.round(floatPosX);
+      const ry = Math.round(floatPosY);
+      if (rx !== lastFloatSentX || ry !== lastFloatSentY) {
+        lastFloatSentX = rx;
+        lastFloatSentY = ry;
+        window.electronAPI?.setWindowPosition({
+          x: rx,
+          y: ry,
+          width: floatBounds.width,
+          height: floatBounds.height
+        });
+      }
+      lastFloatTimestamp = now;
+    }
+  } else {
+    lastFloatTimestamp = now;
+  }
+
+  floatRafId = requestAnimationFrame(stepAutoFloat);
+}
+
+async function setAutoFloating(enabled) {
+  isAutoFloating = Boolean(enabled);
+  btnFloat.classList.toggle('active', isAutoFloating);
+  btnFloat.setAttribute('aria-pressed', String(isAutoFloating));
+  btnFloat.title = isAutoFloating ? 'Pin avatar in place' : 'Float freely around screen';
+
+  if (floatRafId !== null) {
+    cancelAnimationFrame(floatRafId);
+    floatRafId = null;
+  }
+
+  if (!isAutoFloating) return;
+
+  const [bounds, workArea] = await Promise.all([
+    window.electronAPI?.getWindowBounds?.(),
+    window.electronAPI?.getScreenWorkArea?.()
+  ]);
+
+  if (!isAutoFloating || !bounds || !workArea) return;
+
+  floatBounds = bounds;
+  floatWorkArea = workArea;
+  floatPosX = bounds.x;
+  floatPosY = bounds.y;
+  lastFloatTimestamp = performance.now();
+  floatRafId = requestAnimationFrame(stepAutoFloat);
+}
+
+function registerEventListeners() {
+  window.addEventListener('mousemove', (event) => {
+    scheduleHoverUpdate(event.clientX, event.clientY);
+  });
+
+  document.addEventListener('mouseleave', () => {
+    if (
+      !isDragging &&
+      apiModalBackdrop.classList.contains('hidden') &&
+      gestureBar.classList.contains('hidden')
+    ) {
+      appEl.classList.remove('is-hovered', 'is-avatar-hovered');
+      setMousePassThrough(document.activeElement !== chatInput);
+    }
+  });
+
+  // Drag window by clicking and dragging on the 3D avatar
+  avatarContainer.addEventListener('pointerdown', (event) => {
+    if (isPointInsideElement(event.clientX, event.clientY, controlPill)) return;
+    if (!hitTestAvatar(event.clientX, event.clientY)) return;
+    startDragSession(event, avatarContainer);
+  });
+
+  // Also allow dragging from empty space / status dot on the control pill
+  controlPill.addEventListener('pointerdown', (event) => {
+    if (event.target.closest('button')) return;
+    startDragSession(event, controlPill);
+  });
+
+  window.addEventListener('pointermove', (event) => {
+    if (!isDragging || !dragStartBounds) return;
+    const dx = event.screenX - dragStartScreenX;
+    const dy = event.screenY - dragStartScreenY;
+    const nextX = dragStartBounds.x + dx;
+    const nextY = dragStartBounds.y + dy;
+
+    floatPosX = nextX;
+    floatPosY = nextY;
+
+    window.electronAPI?.setWindowPosition({
+      x: nextX,
+      y: nextY,
+      width: dragStartBounds.width,
+      height: dragStartBounds.height
+    });
+  });
+
+  const endDrag = async (event) => {
+    if (!isDragging) return;
+    dragToken += 1;
+    isDragging = false;
+    dragStartBounds = null;
+    appEl.classList.remove('is-dragging');
+
+    if (dragCaptureEl && dragCapturePointerId !== null) {
+      try {
+        dragCaptureEl.releasePointerCapture(dragCapturePointerId);
+      } catch {
+        // Ignore release errors
+      }
+    }
+    dragCaptureEl = null;
+    dragCapturePointerId = null;
+
+    if (isAutoFloating && window.electronAPI?.getWindowBounds) {
+      const bounds = await window.electronAPI.getWindowBounds();
+      if (bounds) {
+        floatBounds = bounds;
+        floatPosX = bounds.x;
+        floatPosY = bounds.y;
+      }
+    }
+
+    if (event) {
+      updateHoverState(event.clientX, event.clientY);
+    }
+  };
+
+  window.addEventListener('pointerup', endDrag);
+  window.addEventListener('pointercancel', endDrag);
+
+  btnConnect.addEventListener('click', handleConnectToggle);
+
+  btnMic.addEventListener('click', () => {
+    isMuted = !isMuted;
+    geminiClient.setMuted(isMuted);
+    updateUiState();
+  });
+
+  btnCamera.addEventListener('click', async () => {
+    if (!isConnected) return;
+    try {
+      const next = !isCameraOn;
+      await geminiClient.setCameraEnabled(next);
+      showReactionEmoji(next ? '📷' : '🖥️', next ? 'Camera ON' : 'Screen ON', 2400);
+    } catch (err) {
+      showToast(err.message || 'Could not access webcam.');
+    }
+  });
+
+  btnFloat.addEventListener('click', () => {
+    setAutoFloating(!isAutoFloating);
+  });
+
+  btnGesture.addEventListener('click', () => {
+    setGestureBarOpen(gestureBar.classList.contains('hidden'));
+  });
+
+  gestureBar.addEventListener('click', (event) => {
+    const button = event.target.closest('.gesture-btn');
+    if (!button) return;
+    const gestureName = button.dataset.gesture;
+    if (!gestureName) return;
+
+    if (!hasRealAvatar) {
+      showToast('Hand gestures require a 3D rigged GLB avatar.', 2500);
+      return;
+    }
+
+    triggerHandGesture(gestureName, 2.8, false);
+    setGestureBarOpen(false);
+  });
+
+  chatForm.addEventListener('submit', handleChatSubmit);
+
+  chatInput.addEventListener('focus', () => {
+    setMousePassThrough(false);
+  });
+
+  chatInput.addEventListener('blur', () => {
+    if (!isDragging && apiModalBackdrop.classList.contains('hidden')) {
+      setMousePassThrough(!appEl.classList.contains('is-hovered'));
+    }
+  });
+
+  chatInput.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') {
+      chatInput.blur();
+    }
+  });
+
+  btnSettings.addEventListener('click', openApiModal);
+  btnCloseModal.addEventListener('click', closeApiModal);
+
+  apiModalBackdrop.addEventListener('click', (event) => {
+    if (event.target === apiModalBackdrop) {
+      closeApiModal();
+    }
+  });
+
+  apiForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    const key = apiKeyInput.value.trim();
+    if (!key) {
+      showToast('Please enter an API key.');
+      return;
+    }
+    localStorage.setItem(API_KEY_STORAGE_KEY, key);
+    closeApiModal();
+    showToast('API key saved.', 2500);
+  });
+
+  btnClearKey.addEventListener('click', () => {
+    localStorage.removeItem(API_KEY_STORAGE_KEY);
+    apiKeyInput.value = '';
+    showToast('Saved API key cleared.', 2500);
+  });
+
+  window.addEventListener('beforeunload', () => {
+    stopSpeakingGestures();
+    if (hoverRafId !== null) {
+      cancelAnimationFrame(hoverRafId);
+    }
+    if (fallbackRafId !== null) {
+      cancelAnimationFrame(fallbackRafId);
+    }
+    if (floatRafId !== null) {
+      cancelAnimationFrame(floatRafId);
+    }
+    geminiClient.disconnect();
+    if (head) {
+      head.dispose();
+    }
+  });
+}
+
+async function autoConnectOnStartup() {
+  const savedKey = (localStorage.getItem(API_KEY_STORAGE_KEY) || '').trim();
+  if (!savedKey) {
+    showToast('Enter your Gemini API key in Settings to start J.A.R.V.I.S.', 4500, true);
+    return;
+  }
+
+  // Wait up to ~15s across retries in case laptop Wi-Fi is still connecting at Windows startup
+  for (let attempt = 1; attempt <= 4; attempt += 1) {
+    if (isConnected || isConnecting) return;
+    await handleConnectToggle();
+    if (isConnected) return;
+    if (attempt < 4) {
+      await new Promise((r) => setTimeout(r, 3500));
+    }
+  }
+}
+
+async function bootstrap() {
+  updateUiState();
+  registerEventListeners();
+  await initAvatar();
+  await autoConnectOnStartup();
+}
+
+bootstrap();

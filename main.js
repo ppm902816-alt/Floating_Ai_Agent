@@ -1,0 +1,987 @@
+const { app, BrowserWindow, ipcMain, session, desktopCapturer, screen, shell } = require('electron');
+const path = require('path');
+const fs = require('fs');
+const os = require('os');
+const { spawn } = require('child_process');
+
+let mainWindow = null;
+
+function createWindow() {
+  const primaryDisplay = screen.getPrimaryDisplay();
+  const { width: screenWidth, height: screenHeight } = primaryDisplay.workAreaSize;
+
+  const defaultWidth = 270;
+  const defaultHeight = 350;
+
+  mainWindow = new BrowserWindow({
+    width: defaultWidth,
+    height: defaultHeight,
+    x: Math.max(0, screenWidth - defaultWidth - 24),
+    y: Math.max(0, screenHeight - defaultHeight - 24),
+    minWidth: 220,
+    minHeight: 280,
+    frame: false,
+    transparent: true,
+    alwaysOnTop: true,
+    resizable: true,
+    hasShadow: false,
+    skipTaskbar: false,
+    backgroundColor: '#00000000',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      backgroundThrottling: false
+    }
+  });
+
+  // Keep window above fullscreen / taskbar / normal windows reliably
+  mainWindow.setAlwaysOnTop(true, 'screen-saver');
+  mainWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+
+  // Start with click-through enabled on transparent regions while forwarding mousemove
+  mainWindow.setIgnoreMouseEvents(true, { forward: true });
+
+  const isDev = !app.isPackaged && process.argv.includes('--dev');
+  if (isDev) {
+    mainWindow.loadURL('http://localhost:5173');
+  } else {
+    mainWindow.loadFile(path.join(__dirname, 'dist', 'index.html'));
+  }
+
+  mainWindow.on('closed', () => {
+    mainWindow = null;
+  });
+}
+
+function configureMediaPermissions() {
+  session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback) => {
+    const allowed = ['media', 'audioCapture', 'videoCapture', 'display-capture'];
+    callback(allowed.includes(permission));
+  });
+
+  session.defaultSession.setPermissionCheckHandler((_webContents, permission) => {
+    const allowed = ['media', 'audioCapture', 'videoCapture', 'display-capture'];
+    return allowed.includes(permission);
+  });
+
+  // Silent screen capture without system picker dialog
+  session.defaultSession.setDisplayMediaRequestHandler(async (_request, callback) => {
+    try {
+      const sources = await desktopCapturer.getSources({
+        types: ['screen'],
+        thumbnailSize: { width: 1, height: 1 }
+      });
+
+      if (sources.length > 0) {
+        callback({ video: sources[0] });
+      } else {
+        callback({});
+      }
+    } catch (err) {
+      console.error('[Main] Failed to get screen sources for display media:', err);
+      callback({});
+    }
+  });
+}
+
+function runPowerShellScript(scriptFile, args = [], useSta = true) {
+  return new Promise((resolve, reject) => {
+    const scriptPath = path.join(__dirname, 'scripts', scriptFile);
+    const psArgs = ['-NoProfile'];
+    if (useSta) psArgs.push('-STA');
+    psArgs.push('-ExecutionPolicy', 'Bypass', '-File', scriptPath, ...args);
+
+    const ps = spawn('powershell.exe', psArgs, { windowsHide: true });
+
+    let stdout = '';
+    let stderr = '';
+    ps.stdout?.on('data', (d) => {
+      stdout += d.toString();
+    });
+    ps.stderr?.on('data', (d) => {
+      stderr += d.toString();
+    });
+
+    ps.on('error', reject);
+    ps.on('close', (code) => {
+      if (code === 0) {
+        resolve(stdout.trim());
+      } else {
+        reject(new Error(stderr.trim() || `Script ${scriptFile} exited with code ${code}`));
+      }
+    });
+  });
+}
+
+function sendVirtualMediaKey(vkCode) {
+  return new Promise((resolve, reject) => {
+    const ps = spawn(
+      'powershell.exe',
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        `(New-Object -ComObject WScript.Shell).SendKeys([char]${Number(vkCode)})`
+      ],
+      { windowsHide: true }
+    );
+
+    ps.on('error', reject);
+    ps.on('close', (code) => {
+      if (code === 0) resolve();
+      else reject(new Error(`PowerShell exited with code ${code}`));
+    });
+  });
+}
+
+function launchViaWindowsStart(target) {
+  return new Promise((resolve, reject) => {
+    const child = spawn('cmd.exe', ['/c', 'start', '', target], {
+      windowsHide: true
+    });
+
+    let stderr = '';
+    child.stderr?.on('data', (chunk) => {
+      stderr += chunk.toString();
+    });
+
+    child.on('error', reject);
+    child.on('close', (code) => {
+      if (code === 0) {
+        resolve();
+      } else {
+        reject(new Error(stderr.trim() || `Windows start exited with code ${code}`));
+      }
+    });
+  });
+}
+
+function launchDirectExe(exePath) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(exePath, [], {
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: false
+    });
+    child.once('error', reject);
+    setTimeout(() => {
+      child.unref();
+      resolve();
+    }, 120);
+  });
+}
+
+function launchStartMenuApp(query) {
+  return new Promise((resolve) => {
+    const safe = String(query || '').replace(/[^a-z0-9 _.-]/gi, '').trim();
+    if (!safe) {
+      resolve(null);
+      return;
+    }
+
+    const ps = spawn(
+      'powershell.exe',
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        `$app = Get-StartApps | Where-Object { $_.Name -like '*${safe}*' } | Select-Object -First 1; if ($app) { Start-Process 'explorer.exe' "shell:AppsFolder\\$($app.AppID)"; Write-Output $app.Name }`
+      ],
+      { windowsHide: true }
+    );
+
+    let out = '';
+    ps.stdout?.on('data', (d) => {
+      out += d.toString();
+    });
+    ps.on('error', () => resolve(null));
+    ps.on('close', () => {
+      const matched = out.trim();
+      resolve(matched || null);
+    });
+  });
+}
+
+function findExistingPath(candidates) {
+  for (const p of candidates) {
+    if (p && fs.existsSync(p)) return p;
+  }
+  return null;
+}
+
+function getChromeExePath() {
+  const localAppData = process.env.LOCALAPPDATA || '';
+  const programFiles = process.env.ProgramFiles || 'C:\\Program Files';
+  const programFilesX86 = process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)';
+
+  return (
+    findExistingPath([
+      path.join(programFiles, 'Google', 'Chrome', 'Application', 'chrome.exe'),
+      path.join(programFilesX86, 'Google', 'Chrome', 'Application', 'chrome.exe'),
+      path.join(localAppData, 'Google', 'Chrome', 'Application', 'chrome.exe')
+    ]) || ''
+  );
+}
+
+async function resolveFirstYouTubeVideoUrl(query) {
+  const searchUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}`;
+  try {
+    const res = await fetch(searchUrl, {
+      headers: {
+        'User-Agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+        'Accept-Language': 'en-US,en;q=0.9'
+      }
+    });
+    if (!res.ok) return searchUrl;
+    const html = await res.text();
+    const match = /"videoId":"([a-zA-Z0-9_-]{11})"/.exec(html);
+    if (match && match[1]) {
+      return `https://www.youtube.com/watch?v=${match[1]}&autoplay=1`;
+    }
+  } catch (err) {
+    console.warn('[Main] YouTube video lookup fallback to search page:', err.message);
+  }
+  return searchUrl;
+}
+
+function dedupeExistingDirs(paths) {
+  const seen = new Set();
+  const out = [];
+  for (const p of paths) {
+    if (!p) continue;
+    const norm = path.resolve(p);
+    const key = norm.toLowerCase();
+    if (!seen.has(key) && fs.existsSync(norm)) {
+      seen.add(key);
+      out.push(norm);
+    }
+  }
+  return out;
+}
+
+function getCandidateFolders(rawLocation) {
+  const loc = String(rawLocation || '').trim();
+  const lower = loc.toLowerCase();
+  const home = os.homedir();
+
+  if (!loc || lower === 'desktop') {
+    return dedupeExistingDirs([
+      app.getPath('desktop'),
+      path.join(home, 'OneDrive', 'Desktop'),
+      path.join(home, 'Desktop')
+    ]);
+  }
+  if (lower === 'downloads' || lower === 'download') {
+    return dedupeExistingDirs([
+      app.getPath('downloads'),
+      path.join(home, 'Downloads')
+    ]);
+  }
+  if (lower === 'documents' || lower === 'docs') {
+    return dedupeExistingDirs([
+      app.getPath('documents'),
+      path.join(home, 'OneDrive', 'Documents'),
+      path.join(home, 'Documents')
+    ]);
+  }
+  if (lower === 'pictures' || lower === 'screenshots') {
+    return dedupeExistingDirs([
+      app.getPath('pictures'),
+      path.join(home, 'OneDrive', 'Pictures'),
+      path.join(home, 'Pictures')
+    ]);
+  }
+  if (lower === 'videos') return dedupeExistingDirs([app.getPath('videos'), path.join(home, 'Videos')]);
+  if (lower === 'music') return dedupeExistingDirs([app.getPath('music'), path.join(home, 'Music')]);
+  if (lower === 'home' || lower === 'user') return dedupeExistingDirs([home]);
+  if (lower === 'd' || lower === 'd:' || lower === 'd:\\') return dedupeExistingDirs(['D:\\']);
+  if (lower === 'c' || lower === 'c:' || lower === 'c:\\') return dedupeExistingDirs(['C:\\']);
+
+  if (/^[a-zA-Z]:([\\/]|$)/.test(loc)) {
+    return dedupeExistingDirs([path.resolve(loc)]);
+  }
+
+  return dedupeExistingDirs([
+    path.join(app.getPath('desktop'), loc),
+    path.join(home, 'Desktop', loc),
+    path.join(app.getPath('documents'), loc),
+    path.join(app.getPath('downloads'), loc),
+    path.join('D:\\', loc)
+  ]);
+}
+
+function resolveUserFolder(rawLocation) {
+  const candidates = getCandidateFolders(rawLocation);
+  if (candidates.length > 0) return candidates[0];
+
+  const loc = String(rawLocation || '').trim();
+  if (/^[a-zA-Z]:([\\/]|$)/.test(loc)) return path.resolve(loc);
+  return path.join(app.getPath('desktop'), loc);
+}
+
+function isHiddenOrSystemEntry(name) {
+  const lower = name.toLowerCase();
+  if (lower === 'desktop.ini' || lower === 'thumbs.db' || lower === 'elevoc_dnn_kernel.log') {
+    return true;
+  }
+  if (
+    lower === '$recycle.bin' ||
+    lower === 'system volume information' ||
+    lower === 'node_modules' ||
+    lower.startsWith('~$') ||
+    lower.startsWith('.')
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function searchDirectoryMatches(baseDir, query, maxDepth = 3, maxResults = 60) {
+  const results = [];
+  const qLower = (query || '').trim().toLowerCase();
+
+  function walk(dir, depth) {
+    if (results.length >= maxResults) return;
+    let entries;
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+
+    // Sort folders first, then files alphabetically for clean deterministic output
+    entries.sort((a, b) => {
+      const ad = a.isDirectory() ? 0 : 1;
+      const bd = b.isDirectory() ? 0 : 1;
+      if (ad !== bd) return ad - bd;
+      return a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
+    });
+
+    for (const entry of entries) {
+      if (results.length >= maxResults) break;
+      const name = entry.name;
+      if (isHiddenOrSystemEntry(name)) continue;
+
+      const fullPath = path.join(dir, name);
+      const isDir = entry.isDirectory();
+
+      if (!qLower || name.toLowerCase().includes(qLower)) {
+        results.push({
+          name,
+          type: isDir ? 'folder' : 'file',
+          path: fullPath
+        });
+      }
+
+      if (isDir && depth < maxDepth && qLower) {
+        walk(fullPath, depth + 1);
+      }
+    }
+  }
+
+  walk(baseDir, 0);
+  return results;
+}
+
+async function resolveAndLaunchApp(rawName) {
+  const appName = String(rawName || '').trim().toLowerCase();
+  const localAppData = process.env.LOCALAPPDATA || '';
+  const appData = process.env.APPDATA || '';
+  const programFiles = process.env.ProgramFiles || 'C:\\Program Files';
+  const programFilesX86 = process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)';
+
+  if (!appName) {
+    return { ok: false, error: 'No application name provided.' };
+  }
+
+  if (appName.includes('whatsapp')) {
+    const launchedName = await launchStartMenuApp('WhatsApp');
+    if (launchedName) {
+      return { ok: true, message: 'Opened WhatsApp.' };
+    }
+    try {
+      await launchViaWindowsStart('explorer.exe shell:AppsFolder\\5319275A.WhatsAppDesktop_cv1g1gvanyjgm!App');
+      return { ok: true, message: 'Opened WhatsApp.' };
+    } catch {
+      await shell.openExternal('whatsapp:');
+      return { ok: true, message: 'Opened WhatsApp.' };
+    }
+  }
+
+  if (appName.includes('edge')) {
+    const exe = findExistingPath([
+      path.join(programFilesX86, 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
+      path.join(programFiles, 'Microsoft', 'Edge', 'Application', 'msedge.exe')
+    ]);
+    if (exe) {
+      await launchDirectExe(exe);
+      return { ok: true, message: 'Opened Microsoft Edge.' };
+    }
+    await shell.openExternal('microsoft-edge:');
+    return { ok: true, message: 'Opened Microsoft Edge.' };
+  }
+
+  if (appName.includes('chrome')) {
+    const exe = getChromeExePath();
+    if (exe) {
+      await launchDirectExe(exe);
+      return { ok: true, message: 'Opened Google Chrome.' };
+    }
+    await launchViaWindowsStart('chrome');
+    return { ok: true, message: 'Opened Google Chrome.' };
+  }
+
+  if (appName.includes('code') || appName.includes('vscode')) {
+    const exe = findExistingPath([
+      path.join(localAppData, 'Programs', 'Microsoft VS Code', 'Code.exe'),
+      path.join(programFiles, 'Microsoft VS Code', 'Code.exe'),
+      'D:\\Microsoft VS Code\\Code.exe'
+    ]);
+    if (exe) {
+      await launchDirectExe(exe);
+      return { ok: true, message: 'Opened VS Code.' };
+    }
+    await launchViaWindowsStart('code');
+    return { ok: true, message: 'Opened VS Code.' };
+  }
+
+  if (appName.includes('spotify')) {
+    const exe = findExistingPath([
+      path.join(appData, 'Spotify', 'Spotify.exe'),
+      path.join(localAppData, 'Microsoft', 'WindowsApps', 'Spotify.exe')
+    ]);
+    if (exe) {
+      await launchDirectExe(exe);
+    } else {
+      await shell.openExternal('spotify:');
+    }
+    return { ok: true, message: 'Opened Spotify.' };
+  }
+
+  if (appName.includes('youtube')) {
+    await shell.openExternal('https://www.youtube.com');
+    return { ok: true, message: 'Opened YouTube in browser.' };
+  }
+
+  const systemApps = [
+    { match: ['calc', 'calculator'], target: 'calc.exe', label: 'Calculator' },
+    { match: ['notepad', 'note'], target: 'notepad.exe', label: 'Notepad' },
+    { match: ['paint', 'mspaint'], target: 'mspaint.exe', label: 'Paint' },
+    { match: ['explorer', 'file', 'files', 'folder'], target: 'explorer.exe', label: 'File Explorer' },
+    { match: ['setting', 'settings'], uri: 'ms-settings:', label: 'Windows Settings' },
+    { match: ['task manager', 'taskmgr', 'task_manager'], target: 'taskmgr.exe', label: 'Task Manager' },
+    { match: ['terminal', 'wt'], target: 'wt.exe', label: 'Windows Terminal' },
+    { match: ['powershell'], target: 'powershell.exe', label: 'PowerShell' },
+    { match: ['cmd', 'command prompt'], target: 'cmd.exe', label: 'Command Prompt' }
+  ];
+
+  for (const entry of systemApps) {
+    if (entry.match.some((m) => appName.includes(m))) {
+      if (entry.uri) {
+        await shell.openExternal(entry.uri);
+      } else {
+        await launchViaWindowsStart(entry.target);
+      }
+      return { ok: true, message: `Opened ${entry.label}.` };
+    }
+  }
+
+  const startMatch = await launchStartMenuApp(appName);
+  if (startMatch) {
+    return { ok: true, message: `Opened ${startMatch}.` };
+  }
+
+  if (/^[a-z0-9._ -]{2,40}$/i.test(appName)) {
+    await launchViaWindowsStart(appName);
+    return { ok: true, message: `Opened ${rawName}.` };
+  }
+
+  return { ok: false, error: `Could not launch "${rawName}".` };
+}
+
+function closeProcessesByPattern(pattern, label) {
+  return new Promise((resolve) => {
+    const safePattern = String(pattern || '').replace(/[^a-z0-9_.* -]/gi, '').trim();
+    if (!safePattern) {
+      resolve({ ok: false, error: `Invalid app pattern for "${label}".` });
+      return;
+    }
+
+    const psScript = `
+      $procs = Get-Process -ErrorAction SilentlyContinue | Where-Object {
+        ($_.ProcessName -like '${safePattern}' -or $_.MainWindowTitle -like '${safePattern}') -and
+        $_.ProcessName -notmatch '^(explorer|svchost|csrss|wininit|services|lsass|dwm|electron|node|cmd|powershell|conhost)$'
+      }
+      if (-not $procs) {
+        Write-Output 'NOT_RUNNING'
+        exit 0
+      }
+      foreach ($p in $procs) {
+        try { $null = $p.CloseMainWindow() } catch {}
+      }
+      Start-Sleep -Milliseconds 450
+      $remaining = Get-Process -ErrorAction SilentlyContinue | Where-Object {
+        ($_.ProcessName -like '${safePattern}' -or $_.MainWindowTitle -like '${safePattern}') -and
+        $_.ProcessName -notmatch '^(explorer|svchost|csrss|wininit|services|lsass|dwm|electron|node|cmd|powershell|conhost)$'
+      }
+      foreach ($p in $remaining) {
+        try { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue } catch {}
+      }
+      Write-Output 'CLOSED'
+    `;
+
+    const ps = spawn(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-Command', psScript],
+      { windowsHide: true }
+    );
+
+    let out = '';
+    ps.stdout?.on('data', (d) => {
+      out += d.toString();
+    });
+    ps.on('error', (err) => resolve({ ok: false, error: err.message }));
+    ps.on('close', () => {
+      if (out.includes('CLOSED')) {
+        resolve({ ok: true, message: `Closed ${label}.` });
+      } else if (out.includes('NOT_RUNNING')) {
+        resolve({ ok: true, message: `${label} was not running.` });
+      } else {
+        resolve({ ok: false, error: `Could not close ${label}.` });
+      }
+    });
+  });
+}
+
+async function closeWindowsApp(rawName) {
+  const appName = String(rawName || '').trim().toLowerCase();
+  if (!appName) {
+    return { ok: false, error: 'Please specify which app to close.' };
+  }
+
+  const closeMap = [
+    { match: ['whatsapp'], pattern: '*WhatsApp*', label: 'WhatsApp' },
+    { match: ['edge', 'microsoft edge'], pattern: 'msedge*', label: 'Microsoft Edge' },
+    { match: ['chrome', 'google chrome'], pattern: 'chrome*', label: 'Google Chrome' },
+    { match: ['code', 'vscode', 'vs code'], pattern: 'Code*', label: 'VS Code' },
+    { match: ['spotify'], pattern: 'Spotify*', label: 'Spotify' },
+    { match: ['calc', 'calculator'], pattern: '*Calculator*', label: 'Calculator' },
+    { match: ['notepad', 'note'], pattern: 'notepad*', label: 'Notepad' },
+    { match: ['paint', 'mspaint'], pattern: 'mspaint*', label: 'Paint' },
+    { match: ['task manager', 'taskmgr'], pattern: 'Taskmgr*', label: 'Task Manager' },
+    { match: ['terminal', 'wt'], pattern: 'WindowsTerminal*', label: 'Windows Terminal' },
+    { match: ['vlc'], pattern: 'vlc*', label: 'VLC' },
+    { match: ['discord'], pattern: 'Discord*', label: 'Discord' },
+    { match: ['telegram'], pattern: 'Telegram*', label: 'Telegram' }
+  ];
+
+  for (const entry of closeMap) {
+    if (entry.match.some((m) => appName.includes(m))) {
+      return await closeProcessesByPattern(entry.pattern, entry.label);
+    }
+  }
+
+  const cleaned = appName.replace(/[^a-z0-9 _.-]/gi, '').trim();
+  if (cleaned.length >= 2) {
+    return await closeProcessesByPattern(`*${cleaned}*`, rawName);
+  }
+
+  return { ok: false, error: `Could not match app "${rawName}".` };
+}
+
+async function executeWindowsTask(name, args = {}) {
+  switch (name) {
+    case 'take_screenshot': {
+      const folderArg = typeof args.folder === 'string' ? args.folder.trim() : '';
+      const rawFilename = typeof args.filename === 'string' ? args.filename.trim() : '';
+      const showInFolder = Boolean(args.showInFolder);
+
+      const targetDir = folderArg
+        ? resolveUserFolder(folderArg)
+        : path.join(app.getPath('desktop'), 'JarvisScreenshots');
+      fs.mkdirSync(targetDir, { recursive: true });
+
+      let safeName = rawFilename.replace(/[<>:"/\\|?*]+/g, '_').trim();
+      if (!safeName) {
+        const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+        safeName = `jarvis-shot-${stamp}.png`;
+      } else if (!/\.png$/i.test(safeName)) {
+        safeName = `${safeName}.png`;
+      }
+
+      const filePath = path.join(targetDir, safeName);
+      await runPowerShellScript('capture-screen.ps1', ['-OutFile', filePath], true);
+
+      if (!fs.existsSync(filePath) || fs.statSync(filePath).size === 0) {
+        return { ok: false, error: 'Screenshot file was not created properly.' };
+      }
+
+      if (showInFolder) {
+        shell.showItemInFolder(filePath);
+      }
+
+      return {
+        ok: true,
+        filePath,
+        message: `Screenshot saved to ${filePath}`
+      };
+    }
+
+    case 'search_in_chrome': {
+      const query = typeof args.query === 'string' ? args.query.trim() : '';
+      if (!query) {
+        return { ok: false, error: 'Please specify what to type or search in Chrome.' };
+      }
+      const chromeExe = getChromeExePath();
+      const psArgs = ['-Query', query];
+      if (chromeExe) {
+        psArgs.push('-ChromeExe', chromeExe);
+      }
+      await runPowerShellScript('chrome-search.ps1', psArgs, true);
+      return {
+        ok: true,
+        message: `Typed "${query}" in Google Chrome search bar.`
+      };
+    }
+
+    case 'play_youtube_video': {
+      const query = typeof args.query === 'string' ? args.query.trim() : '';
+      if (!query) {
+        await shell.openExternal('https://www.youtube.com');
+        return { ok: true, message: 'Opened YouTube.' };
+      }
+      const targetUrl = await resolveFirstYouTubeVideoUrl(query);
+      await shell.openExternal(targetUrl);
+      return {
+        ok: true,
+        opened: targetUrl,
+        message: `Playing "${query}" on YouTube.`
+      };
+    }
+
+    case 'open_website': {
+      let url = typeof args.url === 'string' ? args.url.trim() : '';
+      if (!url) {
+        return { ok: false, error: 'Please provide a website URL.' };
+      }
+      if (!/^https?:\/\//i.test(url)) {
+        url = `https://${url}`;
+      }
+      await shell.openExternal(url);
+      return {
+        ok: true,
+        opened: url,
+        message: `Opened ${url}.`
+      };
+    }
+
+    case 'open_gmail': {
+      const sectionRaw = String(args.section || 'inbox').trim().toLowerCase();
+      const sectionUrls = {
+        inbox: 'https://mail.google.com/mail/u/0/#inbox',
+        sent: 'https://mail.google.com/mail/u/0/#sent',
+        drafts: 'https://mail.google.com/mail/u/0/#drafts',
+        draft: 'https://mail.google.com/mail/u/0/#drafts',
+        starred: 'https://mail.google.com/mail/u/0/#starred',
+        important: 'https://mail.google.com/mail/u/0/#imp',
+        spam: 'https://mail.google.com/mail/u/0/#spam',
+        trash: 'https://mail.google.com/mail/u/0/#trash',
+        bin: 'https://mail.google.com/mail/u/0/#trash',
+        compose: 'https://mail.google.com/mail/u/0/#inbox?compose=new',
+        all: 'https://mail.google.com/mail/u/0/#all'
+      };
+
+      const targetUrl = sectionUrls[sectionRaw] || sectionUrls.inbox;
+      const chromeExe = getChromeExePath();
+      if (chromeExe) {
+        await runPowerShellScript('chrome-search.ps1', ['-Query', targetUrl, '-ChromeExe', chromeExe], true);
+      } else {
+        await shell.openExternal(targetUrl);
+      }
+
+      return {
+        ok: true,
+        opened: targetUrl,
+        message: `Opened Gmail ${sectionRaw} folder.`
+      };
+    }
+
+    case 'open_windows_app': {
+      return await resolveAndLaunchApp(args.app);
+    }
+
+    case 'close_windows_app': {
+      return await closeWindowsApp(args.app);
+    }
+
+    case 'open_whatsapp_chat': {
+      const contact = typeof args.contact === 'string' ? args.contact.trim() : '';
+      const message = typeof args.message === 'string' ? args.message.trim() : '';
+      if (!contact) {
+        return { ok: false, error: 'Please specify a contact name to open in WhatsApp.' };
+      }
+      await runPowerShellScript(
+        'open-whatsapp-chat.ps1',
+        message ? ['-Contact', contact, '-Message', message] : ['-Contact', contact],
+        true
+      );
+      return {
+        ok: true,
+        message: `Opened WhatsApp chat for ${contact}.`
+      };
+    }
+
+    case 'list_or_find_files': {
+      const location = typeof args.location === 'string' ? args.location.trim() : '';
+      const query = typeof args.query === 'string' ? args.query.trim() : '';
+
+      const baseDirs = location
+        ? getCandidateFolders(location)
+        : dedupeExistingDirs([
+            app.getPath('desktop'),
+            path.join(os.homedir(), 'Desktop'),
+            app.getPath('downloads'),
+            app.getPath('documents'),
+            app.getPath('pictures'),
+            'D:\\'
+          ]);
+
+      const matches = [];
+      const perDirLimit = location ? 80 : 18;
+      const depthLimit = query ? 4 : 0;
+
+      for (const dir of baseDirs) {
+        const found = searchDirectoryMatches(dir, query, depthLimit, perDirLimit);
+        matches.push(...found);
+      }
+
+      return {
+        ok: true,
+        searchedLocations: baseDirs,
+        count: matches.length,
+        items: matches.slice(0, 80),
+        message: `Found ${matches.length} items across ${baseDirs.join(', ')}.`
+      };
+    }
+
+    case 'open_file_or_folder': {
+      const target = typeof args.target === 'string' ? args.target.trim() : '';
+      if (!target) {
+        return { ok: false, error: 'Please specify a file or folder name/path to open.' };
+      }
+
+      const directCandidates = getCandidateFolders(target);
+      if (directCandidates.length > 0) {
+        const errMsg = await shell.openPath(directCandidates[0]);
+        if (errMsg) return { ok: false, error: errMsg };
+        return { ok: true, path: directCandidates[0], message: `Opened ${directCandidates[0]}` };
+      }
+
+      // Search standard locations recursively up to 4 levels
+      const searchRoots = dedupeExistingDirs([
+        app.getPath('desktop'),
+        path.join(os.homedir(), 'Desktop'),
+        app.getPath('downloads'),
+        app.getPath('documents'),
+        app.getPath('pictures'),
+        'D:\\'
+      ]);
+
+      for (const root of searchRoots) {
+        const found = searchDirectoryMatches(root, target, 4, 5);
+        if (found.length > 0) {
+          const best = found[0].path;
+          const errMsg = await shell.openPath(best);
+          if (errMsg) return { ok: false, error: errMsg };
+          return { ok: true, path: best, message: `Opened ${best}` };
+        }
+      }
+
+      return { ok: false, error: `Could not find "${target}" in Desktop, Downloads, Documents, Pictures, or D:\\.` };
+    }
+
+    case 'type_or_press_keys': {
+      const text = typeof args.text === 'string' ? args.text : '';
+      const shortcut = typeof args.shortcut === 'string' ? args.shortcut.trim() : '';
+      const pressEnter = Boolean(args.pressEnter);
+
+      if (!text && !shortcut && !pressEnter) {
+        return { ok: false, error: 'Provide text, shortcut, or pressEnter.' };
+      }
+
+      const psArgs = [];
+      if (text) psArgs.push('-Text', text);
+      if (shortcut) psArgs.push('-Shortcut', shortcut);
+      if (pressEnter) psArgs.push('-PressEnter');
+
+      await runPowerShellScript('keyboard-type.ps1', psArgs, true);
+      return {
+        ok: true,
+        message: text ? `Typed "${text}".` : `Pressed ${shortcut || 'Enter'}.`
+      };
+    }
+
+    case 'control_media': {
+      const action = String(args.action || '').trim().toLowerCase();
+      const keyMap = {
+        play_pause: 179,
+        next: 176,
+        previous: 177,
+        volume_up: 175,
+        volume_down: 174,
+        mute: 173
+      };
+
+      const vk = keyMap[action];
+      if (!vk) {
+        return {
+          ok: false,
+          error: `Unknown media action "${action}". Use play_pause, next, previous, volume_up, volume_down, or mute.`
+        };
+      }
+
+      await sendVirtualMediaKey(vk);
+      return { ok: true, message: `Executed media control: ${action}` };
+    }
+
+    case 'modify_desktop_image': {
+      const psArgs = [];
+      if (typeof args.targetName === 'string' && args.targetName.trim()) {
+        psArgs.push('-TargetName', args.targetName.trim());
+      }
+      if (typeof args.effect === 'string' && args.effect.trim()) {
+        psArgs.push('-Effect', args.effect.trim());
+      }
+      if (typeof args.brightness === 'number' && !Number.isNaN(args.brightness)) {
+        psArgs.push('-Brightness', String(args.brightness));
+      }
+      if (typeof args.contrast === 'number' && !Number.isNaN(args.contrast)) {
+        psArgs.push('-Contrast', String(args.contrast));
+      }
+      if (typeof args.rotate === 'number' && [90, 180, 270].includes(args.rotate)) {
+        psArgs.push('-Rotate', String(args.rotate));
+      }
+      if (typeof args.flip === 'string' && args.flip.trim()) {
+        psArgs.push('-Flip', args.flip.trim());
+      }
+      if (typeof args.resizeWidth === 'number' && args.resizeWidth > 16) {
+        psArgs.push('-ResizeWidth', String(Math.round(args.resizeWidth)));
+      }
+      if (args.cropSquare === true) {
+        psArgs.push('-CropSquare');
+      }
+      if (args.fromScreen === true) {
+        psArgs.push('-FromScreen');
+      }
+      if (args.overwrite === true) {
+        psArgs.push('-Overwrite');
+      }
+
+      const out = await runPowerShellScript('modify-image.ps1', psArgs, true);
+      const parsed = JSON.parse(out);
+      return {
+        ...parsed,
+        message: `Modified photo (${parsed.effectsApplied}) -> ${parsed.outputPath}`
+      };
+    }
+
+    case 'get_system_info': {
+      const primary = screen.getPrimaryDisplay();
+      const totalGb = (os.totalmem() / (1024 ** 3)).toFixed(1);
+      const freeGb = (os.freemem() / (1024 ** 3)).toFixed(1);
+      return {
+        ok: true,
+        localTime: new Date().toLocaleString(),
+        platform: `${os.type()} ${os.release()} (${os.arch()})`,
+        screenResolution: `${primary.size.width}x${primary.size.height}`,
+        memory: `${freeGb} GB free / ${totalGb} GB total`
+      };
+    }
+
+    default:
+      return { ok: false, error: `Unknown tool "${name}".` };
+  }
+}
+
+function registerIpcHandlers() {
+  ipcMain.on('set-ignore-mouse-events', (event, ignore, options) => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    if (!win || win.isDestroyed()) return;
+
+    if (ignore) {
+      win.setIgnoreMouseEvents(true, options || { forward: true });
+    } else {
+      win.setIgnoreMouseEvents(false);
+    }
+  });
+
+  ipcMain.handle('get-window-bounds', (event) => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    if (!win || win.isDestroyed()) return null;
+    return win.getBounds();
+  });
+
+  ipcMain.handle('get-screen-work-area', (event) => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    if (win && !win.isDestroyed()) {
+      return screen.getDisplayMatching(win.getBounds()).workArea;
+    }
+    return screen.getPrimaryDisplay().workArea;
+  });
+
+  ipcMain.on('set-window-position', (event, { x, y, width, height }) => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    if (!win || win.isDestroyed()) return;
+
+    const bounds = win.getBounds();
+    win.setBounds({
+      x: Math.round(x),
+      y: Math.round(y),
+      width: typeof width === 'number' ? Math.round(width) : bounds.width,
+      height: typeof height === 'number' ? Math.round(height) : bounds.height
+    });
+  });
+
+  ipcMain.handle('run-windows-task', async (_event, { name, args }) => {
+    try {
+      return await executeWindowsTask(name, args);
+    } catch (err) {
+      console.error(`[Main] Windows task "${name}" failed:`, err);
+      return { ok: false, error: err.message || 'Task execution failed.' };
+    }
+  });
+}
+
+const gotSingleInstanceLock = app.requestSingleInstanceLock();
+if (!gotSingleInstanceLock) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (mainWindow) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.show();
+      mainWindow.focus();
+    }
+  });
+
+  app.whenReady().then(() => {
+    configureMediaPermissions();
+    registerIpcHandlers();
+    createWindow();
+
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0) {
+        createWindow();
+      }
+    });
+  });
+}
+
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') {
+    app.quit();
+  }
+});

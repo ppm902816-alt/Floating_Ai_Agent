@@ -1,0 +1,13 @@
+const { contextBridge, ipcRenderer } = require('electron');
+
+contextBridge.exposeInMainWorld('electronAPI', {
+  setIgnoreMouseEvents: (ignore, options) => {
+    ipcRenderer.send('set-ignore-mouse-events', ignore, options);
+  },
+  getWindowBounds: () => ipcRenderer.invoke('get-window-bounds'),
+  getScreenWorkArea: () => ipcRenderer.invoke('get-screen-work-area'),
+  setWindowPosition: (bounds) => {
+    ipcRenderer.send('set-window-position', bounds);
+  },
+  runWindowsTask: (name, args) => ipcRenderer.invoke('run-windows-task', { name, args })
+});
