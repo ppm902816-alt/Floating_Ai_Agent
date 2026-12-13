@@ -107,14 +107,15 @@
         <button class="gesture-btn" type="button" data-gesture="namaste" title="Namaste">🙏</button>
         <button class="gesture-btn" type="button" data-gesture="handup" title="Wave Hand">👋</button>
         <button class="gesture-btn" type="button" data-gesture="thumbup" title="Thumbs Up">👍</button>
-        <button class="gesture-btn" type="button" data-gesture="ok" title="OK">👌</button>
-        <button class="gesture-btn" type="button" data-gesture="shrug" title="Shrug">🤷</button>
+        <button class="gesture-btn" type="button" data-gesture="pointing" title="Pointing">👉</button>
+        <button class="gesture-btn" type="button" data-gesture="reading" title="Reading">📖</button>
+        <button class="gesture-btn" type="button" data-gesture="typing" title="Typing">⌨️</button>
         <button class="gesture-btn" type="button" data-gesture="frustrated" title="Frustrated">😤</button>
         <button class="gesture-btn" type="button" data-gesture="sleepy" title="Want Sleep">😴</button>
         <button class="gesture-btn" type="button" data-gesture="hungry" title="Want More Food">🍔</button>
       </div>
 
-      <!-- Minimal floating control pill (visible on hover) -->
+      <!-- Minimal floating control pill (visible on hover; secondary tools moved to Settings) -->
       <div id="control-pill" class="control-pill" role="toolbar" aria-label="Avatar Controls">
         <span id="status-dot" class="status-dot" title="Disconnected"></span>
 
@@ -165,71 +166,10 @@
         </div>
 
         <button
-          id="btn-camera"
-          class="pill-btn icon-btn"
-          type="button"
-          title="Turn Camera On (Face & Product Vision)"
-          disabled
-          aria-pressed="false"
-        >
-          <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z" />
-            <circle cx="12" cy="13" r="3" />
-          </svg>
-        </button>
-
-        <button
-          id="btn-float"
-          class="pill-btn icon-btn"
-          type="button"
-          title="Float freely around screen"
-          aria-pressed="false"
-        >
-          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <polyline points="5 9 2 12 5 15" />
-            <polyline points="9 5 12 2 15 5" />
-            <polyline points="15 19 12 22 9 19" />
-            <polyline points="19 9 22 12 19 15" />
-            <line x1="2" x2="22" y1="12" y2="12" />
-            <line x1="12" x2="12" y1="2" y2="22" />
-          </svg>
-        </button>
-
-        <button
-          id="btn-gesture"
-          class="pill-btn icon-btn"
-          type="button"
-          title="Hand Gestures"
-          aria-pressed="false"
-        >
-          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M18 11V6a2 2 0 0 0-4 0v4" />
-            <path d="M14 10V4a2 2 0 0 0-4 0v6" />
-            <path d="M10 10.5V6a2 2 0 0 0-4 0v8" />
-            <path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15" />
-          </svg>
-        </button>
-
-        <button
-          id="btn-hide-model"
-          class="pill-btn icon-btn"
-          type="button"
-          title="Hide / Show 3D Model"
-          aria-pressed="false"
-        >
-          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M9.88 9.88a3 3 0 1 0 4.24 4.24" />
-            <path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68" />
-            <path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61" />
-            <line x1="2" x2="22" y1="2" y2="22" />
-          </svg>
-        </button>
-
-        <button
           id="btn-settings"
           class="pill-btn icon-btn"
           type="button"
-          title="Gemini API Key Settings"
+          title="Ganpat Settings & Features"
         >
           <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <circle cx="12" cy="12" r="3" />
@@ -242,7 +182,10 @@
       <div id="chat-drawer" class="chat-drawer hidden" role="region" aria-label="Ganpat Chat History">
         <div class="chat-drawer-header">
           <span class="chat-drawer-title">Ganpat Chat</span>
-          <button id="btn-close-chat-drawer" class="chat-drawer-close" type="button" title="Close Chat">×</button>
+          <div class="chat-drawer-actions">
+            <button id="btn-clear-chat-drawer" class="chat-drawer-clear" type="button" title="Clear chat">Clear</button>
+            <button id="btn-close-chat-drawer" class="chat-drawer-close" type="button" title="Close Chat">×</button>
+          </div>
         </div>
         <div id="chat-messages" class="chat-messages"></div>
       </div>
@@ -365,6 +308,19 @@
             <input id="chk-rgb-glow" type="checkbox" checked />
             <span>RGB aura behind model</span>
           </label>
+          <label class="modal-toggle-row">
+            <input id="chk-float-mode" type="checkbox" />
+            <span>Float freely around screen</span>
+          </label>
+          <label class="modal-toggle-row">
+            <input id="chk-gesture-bar" type="checkbox" />
+            <span>Show hand gesture bar</span>
+          </label>
+          <label class="modal-toggle-row">
+            <input id="chk-camera-mode" type="checkbox" />
+            <span>Camera vision (webcam)</span>
+          </label>
+          <button id="btn-modal-studio" class="modal-studio-btn" type="button">🎨 Open 3D Model Studio (Web)</button>
           <p class="api-modal-hint">
             Gemini API Key (saved locally in <code>localStorage</code>):
           </p>

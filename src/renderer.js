@@ -19,10 +19,6 @@ const btnMic = document.getElementById('btn-mic');
 const iconMicOn = document.getElementById('icon-mic-on');
 const iconMicOff = document.getElementById('icon-mic-off');
 const screenIndicator = document.getElementById('screen-indicator');
-const btnCamera = document.getElementById('btn-camera');
-const btnFloat = document.getElementById('btn-float');
-const btnGesture = document.getElementById('btn-gesture');
-const btnHideModel = document.getElementById('btn-hide-model');
 const btnSettings = document.getElementById('btn-settings');
 
 const timerPill = document.getElementById('timer-pill');
@@ -67,6 +63,7 @@ const btnBarSettings = document.getElementById('btn-bar-settings');
 const btnMenuShutdown = document.getElementById('btn-menu-shutdown');
 const chatDrawer = document.getElementById('chat-drawer');
 const chatMessagesEl = document.getElementById('chat-messages');
+const btnClearChatDrawer = document.getElementById('btn-clear-chat-drawer');
 const btnCloseChatDrawer = document.getElementById('btn-close-chat-drawer');
 
 const apiModalBackdrop = document.getElementById('api-modal-backdrop');
@@ -74,6 +71,10 @@ const apiForm = document.getElementById('api-form');
 const apiKeyInput = document.getElementById('api-key-input');
 const chkHideModel = document.getElementById('chk-hide-model');
 const chkRgbGlow = document.getElementById('chk-rgb-glow');
+const chkFloatMode = document.getElementById('chk-float-mode');
+const chkGestureBar = document.getElementById('chk-gesture-bar');
+const chkCameraMode = document.getElementById('chk-camera-mode');
+const btnModalStudio = document.getElementById('btn-modal-studio');
 const btnClearMemory = document.getElementById('btn-clear-memory');
 const btnModalShutdown = document.getElementById('btn-modal-shutdown');
 const btnCloseModal = document.getElementById('btn-close-modal');
@@ -113,7 +114,7 @@ const DEFAULT_MODEL_CONFIG = {
   chainColor: '#f1f5f9',
   pendantColor: '#fbbf24',
   showRgbAura: true,
-  cameraDistance: 0.56,
+  cameraDistance: 0.62,
   avatarMood: 'happy'
 };
 let currentModelConfig = { ...DEFAULT_MODEL_CONFIG };
@@ -160,6 +161,9 @@ let lastTurnEmojiKey = '';
 let pendingSpeechEmoji = null;
 let speakingGestureTimer = null;
 let speakingGestureIndex = 0;
+let chatPromptHistory = [];
+let chatHistoryCursor = -1;
+let isListeningPulseTimer = null;
 
 // Ultra-low-latency playback jitter buffer (12ms minimizes speech delay)
 const INITIAL_JITTER_BUFFER_MS = 12;
@@ -233,8 +237,9 @@ function appendChatMemory(role, rawText) {
 function renderChatDrawer() {
   if (!chatMessagesEl || !chatDrawer || chatDrawer.classList.contains('hidden')) return;
   const list = loadChatMemory();
+  const liveReply = turnTranscriptBuffer.replace(/\s+/g, ' ').trim();
   chatMessagesEl.textContent = '';
-  if (list.length === 0) {
+  if (list.length === 0 && !liveReply) {
     const emptyEl = document.createElement('div');
     emptyEl.className = 'chat-msg-empty';
     emptyEl.textContent = 'No messages yet. Ask Ganpat anything!';
@@ -246,6 +251,12 @@ function renderChatDrawer() {
     msgEl.className = `chat-msg ${item.role === 'user' ? 'user' : 'assistant'}`;
     msgEl.textContent = item.text;
     chatMessagesEl.appendChild(msgEl);
+  }
+  if (liveReply) {
+    const liveEl = document.createElement('div');
+    liveEl.className = 'chat-msg assistant streaming';
+    liveEl.textContent = liveReply;
+    chatMessagesEl.appendChild(liveEl);
   }
   chatMessagesEl.scrollTop = chatMessagesEl.scrollHeight;
 }
@@ -340,31 +351,39 @@ async function executeAppShutdown(farewellNote = '') {
   }
   stopSpeakingGestures();
   resetAudioPlaybackBuffer();
+  if (head?.isStreaming) {
+    try {
+      head.streamInterrupt();
+    } catch {
+      // Ignore stream interrupt error
+    }
+  }
+  appEl.classList.remove('is-listening', 'is-speaking');
   appEl.classList.add('is-sleeping');
   sleepZzzOverlay?.classList.remove('hidden');
 
   if (hasRealAvatar && head) {
     try {
       head.setMood('sleeping');
-      head.playGesture('sleeping', 4.0, false, 650);
+      head.playGesture('sleeping', 4.5, false, 420);
     } catch {
       // Ignore pose error during shutdown
     }
   }
 
-  showReactionEmoji('😴', 'Goodnight... Zzz', 2600);
+  showReactionEmoji('😴', 'Sleeping... Zzz', 3000);
   if (farewellNote) {
-    showToast(farewellNote, 2200, true);
+    showToast(farewellNote, 2600, true);
   }
 
   window.setTimeout(() => {
     triggerDepthTransition('out');
-  }, 1350);
+  }, 2100);
 
   window.setTimeout(() => {
     geminiClient.disconnect();
     window.electronAPI?.shutdownApp?.();
-  }, 2350);
+  }, 3000);
 }
 
 function showImagePreview(dataUrl, outputPath, caption = 'Edited ready') {
@@ -1391,15 +1410,70 @@ function registerCustomGestures() {
     'RightHand.rotation': { x: -0.45, y: 0.15, z: -0.1 }
   };
 
+  head.gestureTemplates.pointing = {
+    'Neck.rotation': { x: 0.02, y: 0.14, z: -0.04 },
+    'Head.rotation': { x: 0.03, y: 0.18, z: -0.05 },
+    'LeftShoulder.rotation': { x: 1.54, y: 0.24, z: -1.44 },
+    'LeftArm.rotation': { x: 1.48, y: -0.38, z: 0.92 },
+    'LeftForeArm.rotation': { x: -0.38, y: -0.1, z: 0.78 },
+    'LeftHand.rotation': { x: -0.25, y: -0.45, z: -0.15 },
+    'LeftHandIndex1.rotation': { x: 0.04, y: -0.04, z: 0.12 },
+    'LeftHandIndex2.rotation': { x: 0.08, y: -0.02, z: 0 },
+    'LeftHandMiddle1.rotation': { x: 1.42, y: 0.05, z: 0.02 },
+    'LeftHandMiddle2.rotation': { x: 1.55, y: 0.05, z: 0.06 },
+    'LeftHandRing1.rotation': { x: 1.5, y: -0.06, z: 0.05 },
+    'LeftHandRing2.rotation': { x: 1.4, y: 0.04, z: 0.05 },
+    'LeftHandPinky1.rotation': { x: 1.62, y: -0.16, z: 0.03 },
+    'LeftHandPinky2.rotation': { x: 1.32, y: 0.06, z: 0.08 }
+  };
+
+  head.gestureTemplates.reading = {
+    'Neck.rotation': { x: 0.14, y: [-0.08, 0.08, 1, 2], z: 0 },
+    'Head.rotation': { x: [0.16, 0.22, 1, 2], y: [-0.1, 0.1, 1, 2], z: 0 },
+    'LeftShoulder.rotation': { x: 1.62, y: 0.08, z: -1.58 },
+    'LeftArm.rotation': { x: 1.18, y: 0.36, z: 0.72 },
+    'LeftForeArm.rotation': { x: -0.22, y: 0.22, z: 1.66 },
+    'LeftHand.rotation': { x: -0.35, y: 0.42, z: 0.12 },
+    'RightShoulder.rotation': { x: 1.62, y: -0.08, z: 1.58 },
+    'RightArm.rotation': { x: 1.18, y: -0.36, z: -0.72 },
+    'RightForeArm.rotation': { x: -0.22, y: -0.22, z: -1.66 },
+    'RightHand.rotation': { x: -0.35, y: -0.42, z: -0.12 }
+  };
+
+  head.gestureTemplates.typing = {
+    'Neck.rotation': { x: 0.12, y: [-0.05, 0.05, 1, 2], z: 0 },
+    'Head.rotation': { x: 0.14, y: [-0.06, 0.06, 1, 2], z: 0 },
+    'LeftShoulder.rotation': { x: 1.64, y: 0.06, z: -1.56 },
+    'LeftArm.rotation': { x: 1.12, y: 0.28, z: 0.56 },
+    'LeftForeArm.rotation': { x: -0.18, y: 0.1, z: 1.54 },
+    'LeftHand.rotation': { x: [-0.32, -0.12, 1, 2], y: -0.08, z: 0.12 },
+    'LeftHandIndex1.rotation': { x: [0.15, 0.58, 1, 2], y: 0, z: 0 },
+    'LeftHandMiddle1.rotation': { x: [0.55, 0.15, 1, 2], y: 0, z: 0 },
+    'RightShoulder.rotation': { x: 1.64, y: -0.06, z: 1.56 },
+    'RightArm.rotation': { x: 1.12, y: -0.28, z: -0.56 },
+    'RightForeArm.rotation': { x: -0.18, y: -0.1, z: -1.54 },
+    'RightHand.rotation': { x: [-0.12, -0.32, 1, 2], y: 0.08, z: -0.12 },
+    'RightHandIndex1.rotation': { x: [0.58, 0.15, 1, 2], y: 0, z: 0 },
+    'RightHandMiddle1.rotation': { x: [0.15, 0.55, 1, 2], y: 0, z: 0 }
+  };
+
   head.gestureTemplates.sleeping = {
-    'Spine2.rotation': { x: 0.10, y: 0, z: 0.05 },
-    'Neck.rotation': { x: 0.24, y: 0.06, z: 0.20 },
-    'Head.rotation': { x: 0.30, y: -0.08, z: 0.36 },
-    'LeftShoulder.rotation': { x: 1.74, y: -0.06, z: -1.82 },
-    'RightShoulder.rotation': { x: 1.74, y: 0.06, z: 1.82 }
+    'Spine2.rotation': { x: 0.12, y: 0, z: 0.06 },
+    'Neck.rotation': { x: 0.24, y: 0.06, z: 0.22 },
+    'Head.rotation': { x: 0.32, y: -0.08, z: 0.40 },
+    'LeftShoulder.rotation': { x: 1.72, y: -0.06, z: -1.78 },
+    'RightShoulder.rotation': { x: 1.56, y: 0.10, z: 1.52 },
+    'RightArm.rotation': { x: 1.38, y: -0.36, z: -0.78 },
+    'RightForeArm.rotation': { x: -0.45, y: -0.22, z: -2.02 },
+    'RightHand.rotation': { x: -0.30, y: 0.22, z: 0.14 }
   };
 
   const baseNeutral = head.animMoods.neutral;
+  head.animMoods.reading = {
+    baseline: { eyesLookDown: 0.36, browInnerUp: 0.14, mouthSmile: 0.08 },
+    speech: { deltaRate: 0, deltaPitch: 0, deltaVolume: 0 },
+    anims: baseNeutral?.anims || []
+  };
   head.animMoods.sleepy = {
     baseline: { eyeBlinkLeft: 0.72, eyeBlinkRight: 0.72, eyesLookDown: 0.45, browInnerUp: 0.3, mouthOpen: 0.16 },
     speech: { deltaRate: -0.25, deltaPitch: -0.15, deltaVolume: 0 },
@@ -1421,7 +1495,7 @@ async function initAvatar() {
   head = new TalkingHead(avatarContainer, {
     lipsyncModules: ['en'],
     cameraView: 'upper',
-    cameraDistance: 0.56,
+    cameraDistance: 0.62,
     cameraY: 0.02,
     cameraRotateEnable: false,
     cameraPanEnable: false,
@@ -1613,7 +1687,6 @@ function updateUiState() {
     btnConnectLabel.textContent = 'Connecting...';
     btnConnect.disabled = true;
     btnMic.disabled = true;
-    btnCamera.disabled = true;
   } else if (isConnected) {
     statusDot.classList.add(isSpeaking ? 'speaking' : 'connected');
     statusDot.title = isSpeaking ? 'Speaking' : 'Connected';
@@ -1621,18 +1694,12 @@ function updateUiState() {
     btnConnect.classList.add('connected');
     btnConnect.disabled = false;
     btnMic.disabled = false;
-    btnCamera.disabled = false;
   } else {
     statusDot.title = 'Disconnected';
     btnConnectLabel.textContent = 'Connect';
     btnConnect.disabled = false;
     btnMic.disabled = true;
-    btnCamera.disabled = true;
   }
-
-  btnCamera.classList.toggle('active', isCameraOn);
-  btnCamera.setAttribute('aria-pressed', String(isCameraOn));
-  btnCamera.title = isCameraOn ? 'Turn Camera Off' : 'Turn Camera On (Face & Product Vision)';
 
   btnMic.classList.toggle('muted', isMuted);
   btnMic.setAttribute('aria-pressed', String(isMuted));
@@ -1651,8 +1718,6 @@ function updateUiState() {
   appEl.classList.toggle('is-speaking', isSpeaking);
   appEl.classList.toggle('is-model-hidden', isModelHidden);
   appEl.classList.toggle('is-rgb-off', !isRgbEnabled);
-  btnHideModel?.classList.toggle('active', isModelHidden);
-  btnHideModel?.setAttribute('aria-pressed', String(isModelHidden));
   btnBarHide?.classList.toggle('active', isModelHidden);
   btnBarHide?.setAttribute('aria-pressed', String(isModelHidden));
   btnBarClose?.classList.toggle('active', isModelHidden);
@@ -1680,6 +1745,16 @@ function updateUiState() {
   }
   if (chkRgbGlow) {
     chkRgbGlow.checked = isRgbEnabled;
+  }
+  if (chkFloatMode) {
+    chkFloatMode.checked = isAutoFloating;
+  }
+  if (chkGestureBar) {
+    chkGestureBar.checked = gestureBar ? !gestureBar.classList.contains('hidden') : false;
+  }
+  if (chkCameraMode) {
+    chkCameraMode.checked = isCameraOn;
+    chkCameraMode.disabled = !isConnected;
   }
 }
 
@@ -1853,7 +1928,7 @@ function flushPrebuffer() {
 function triggerHandGesture(name, durSec = 2.6, mirror = false) {
   if (!hasRealAvatar || !head?.armature) return;
   try {
-    if (name === 'frustrated' || name === 'sleepy' || name === 'hungry' || name === 'sleeping') {
+    if (name === 'frustrated' || name === 'sleepy' || name === 'hungry' || name === 'sleeping' || name === 'reading') {
       if (sleepMoodTimer) {
         clearTimeout(sleepMoodTimer);
         sleepMoodTimer = null;
@@ -1862,7 +1937,8 @@ function triggerHandGesture(name, durSec = 2.6, mirror = false) {
         frustrated: 'angry',
         sleepy: 'sleepy',
         hungry: 'hungry',
-        sleeping: 'sleeping'
+        sleeping: 'sleeping',
+        reading: 'reading'
       };
       const emojiMap = {
         frustrated: { emoji: '😤', label: 'Frustrated!' },
@@ -1880,7 +1956,7 @@ function triggerHandGesture(name, durSec = 2.6, mirror = false) {
           sleepMoodTimer = null;
           if (!isShuttingDown) {
             try {
-              head.setMood('happy');
+              head.setMood(currentModelConfig.avatarMood || 'happy');
             } catch {
               // Ignore mood reset error
             }
@@ -1888,7 +1964,7 @@ function triggerHandGesture(name, durSec = 2.6, mirror = false) {
         }, Math.round(durSec * 1000));
       }
     }
-    head.playGesture(name, durSec, mirror, 600);
+    head.playGesture(name, durSec, mirror, 520);
   } catch (err) {
     console.warn('[Renderer] Gesture error:', err);
   }
@@ -1970,6 +2046,8 @@ function resolveAppIconEmoji(callName, args = {}, result = {}) {
   if (callName === 'open_whatsapp_chat') return { emoji: '💬', label: 'WhatsApp' };
   if (callName === 'play_youtube_video') return { emoji: '▶️', label: 'YouTube' };
   if (callName === 'read_screen_content') return { emoji: '👁️', label: 'Reading Screen' };
+  if (callName === 'open_in_vscode') return { emoji: '💻', label: 'VS Code' };
+  if (callName === 'focus_window') return { emoji: '🪟', label: 'Window Open' };
 
   const haystack = `${args?.url || ''} ${args?.query || ''} ${args?.app || ''} ${result?.opened || ''} ${result?.message || ''}`.toLowerCase();
   for (const entry of APP_ICON_ENTRIES) {
@@ -2113,6 +2191,12 @@ const geminiClient = new GeminiLiveClient({
   },
   onUserListening: () => {
     if (isSpeaking || isMuted) return;
+    appEl.classList.add('is-listening');
+    if (isListeningPulseTimer) clearTimeout(isListeningPulseTimer);
+    isListeningPulseTimer = window.setTimeout(() => {
+      appEl.classList.remove('is-listening');
+      isListeningPulseTimer = null;
+    }, 950);
     const now = performance.now();
     if (now - lastListeningEmojiAt > 1400) {
       lastListeningEmojiAt = now;
@@ -2132,11 +2216,13 @@ const geminiClient = new GeminiLiveClient({
     userSpeechBuffer += ` ${chunkText}`;
   },
   onTranscript: (chunkText) => {
+    appEl.classList.remove('is-listening');
     if (userSpeechBuffer.trim()) {
       appendChatMemory('user', userSpeechBuffer);
       userSpeechBuffer = '';
     }
     turnTranscriptBuffer += ` ${chunkText}`;
+    renderChatDrawer();
     if (!turnHadExplicitEmoji) {
       const recentWindow = turnTranscriptBuffer.slice(-80);
       const match = detectContextualEmojiFromTranscript(recentWindow);
@@ -2338,10 +2424,24 @@ const geminiClient = new GeminiLiveClient({
       return { ok: false, error: 'Windows task bridge unavailable.' };
     }
     showThinkingEmoji(4000);
+    if (call.name === 'read_screen_content') {
+      triggerHandGesture('reading', 3.4, false);
+    } else if (call.name === 'type_or_press_keys' || (call.name === 'vscode_edit_code' && !['open', 'open_file', 'open_folder', 'focus'].includes(String(call.args?.action || '').toLowerCase()))) {
+      triggerHandGesture('typing', 3.2, false);
+    } else if (call.name === 'open_file_or_folder' || call.name === 'open_in_vscode' || call.name === 'focus_window') {
+      triggerHandGesture('pointing', 2.4, false);
+    }
     const result = await window.electronAPI.runWindowsTask(call.name, call.args);
     if (result?.ok) {
       triggerGlossyRocketFx(true, 2600);
-      if (call.name !== 'read_screen_content') {
+      if (
+        call.name !== 'read_screen_content' &&
+        call.name !== 'type_or_press_keys' &&
+        call.name !== 'vscode_edit_code' &&
+        call.name !== 'open_file_or_folder' &&
+        call.name !== 'open_in_vscode' &&
+        call.name !== 'focus_window'
+      ) {
         triggerHandGesture('thumbup', 2.0, false);
       }
       const appIcon = resolveAppIconEmoji(call.name, call.args, result);
@@ -2520,8 +2620,9 @@ function setGestureBarOpen(open) {
   const shouldOpen = Boolean(open);
   gestureBar.classList.toggle('hidden', !shouldOpen);
   appEl.classList.toggle('is-gesture-open', shouldOpen);
-  btnGesture.classList.toggle('active', shouldOpen);
-  btnGesture.setAttribute('aria-pressed', String(shouldOpen));
+  if (chkGestureBar) {
+    chkGestureBar.checked = shouldOpen;
+  }
   if (shouldOpen) {
     setMousePassThrough(false);
   }
@@ -2554,6 +2655,9 @@ async function handleChatSubmit(event) {
 
   const sent = geminiClient.sendText(text);
   if (sent) {
+    chatPromptHistory.push(text);
+    if (chatPromptHistory.length > 30) chatPromptHistory.shift();
+    chatHistoryCursor = -1;
     appendChatMemory('user', text);
     chatInput.value = '';
     chatForm.classList.remove('has-text');
@@ -2622,10 +2726,8 @@ async function stepAutoFloat(now) {
 
 async function setAutoFloating(enabled) {
   isAutoFloating = Boolean(enabled);
-  btnFloat?.classList.toggle('active', isAutoFloating);
-  btnFloat?.setAttribute('aria-pressed', String(isAutoFloating));
-  if (btnFloat) {
-    btnFloat.title = isAutoFloating ? 'Pin avatar in place' : 'Float freely around screen';
+  if (chkFloatMode) {
+    chkFloatMode.checked = isAutoFloating;
   }
 
   if (floatRafId !== null) {
@@ -2779,7 +2881,6 @@ function registerEventListeners() {
   };
   window.addEventListener('keydown', handleShortcutKeydown);
 
-  btnHideModel?.addEventListener('click', () => setModelHidden(!isModelHidden));
   btnBarHide?.addEventListener('click', () => {
     setPlusMenuOpen(false);
     setModelHidden(!isModelHidden);
@@ -2794,6 +2895,13 @@ function registerEventListeners() {
   });
   btnCloseChatDrawer?.addEventListener('click', () => {
     setChatDrawerOpen(false);
+  });
+  btnClearChatDrawer?.addEventListener('click', () => {
+    localStorage.removeItem(CHAT_MEMORY_STORAGE_KEY);
+    userSpeechBuffer = '';
+    turnTranscriptBuffer = '';
+    renderChatDrawer();
+    showToast('Chat cleared.', 1800, true);
   });
   btnMenuConnect?.addEventListener('click', () => {
     setPlusMenuOpen(false);
@@ -2844,6 +2952,20 @@ function registerEventListeners() {
   });
   chkHideModel?.addEventListener('change', (e) => setModelHidden(e.target.checked));
   chkRgbGlow?.addEventListener('change', (e) => setRgbEnabled(e.target.checked));
+  chkFloatMode?.addEventListener('change', (e) => setAutoFloating(e.target.checked));
+  chkGestureBar?.addEventListener('change', (e) => {
+    setGestureBarOpen(e.target.checked);
+    if (e.target.checked) closeApiModal();
+  });
+  btnModalStudio?.addEventListener('click', async () => {
+    closeApiModal();
+    const res = await window.electronAPI?.openModelStudio?.();
+    if (res?.ok) {
+      showToast('Opened Model Studio web page in browser.', 2600, true);
+    } else if (res?.error) {
+      showToast(res.error);
+    }
+  });
   btnModalShutdown?.addEventListener('click', () => {
     closeApiModal();
     executeAppShutdown('Goodbye Pranav!');
@@ -2852,6 +2974,7 @@ function registerEventListeners() {
 
   const toggleCameraVision = async () => {
     if (!isConnected) {
+      if (chkCameraMode) chkCameraMode.checked = false;
       showToast('Connect to Gemini Live first to use camera.', 2400);
       return;
     }
@@ -2860,19 +2983,12 @@ function registerEventListeners() {
       await geminiClient.setCameraEnabled(next);
       showReactionEmoji(next ? '📷' : '🖥️', next ? 'Camera ON' : 'Screen ON', 2400);
     } catch (err) {
+      if (chkCameraMode) chkCameraMode.checked = isCameraOn;
       showToast(err.message || 'Could not access webcam.');
     }
   };
-  btnCamera.addEventListener('click', toggleCameraVision);
   btnBarCamera?.addEventListener('click', toggleCameraVision);
-
-  btnFloat?.addEventListener('click', () => {
-    setAutoFloating(!isAutoFloating);
-  });
-
-  btnGesture.addEventListener('click', () => {
-    setGestureBarOpen(gestureBar.classList.contains('hidden'));
-  });
+  chkCameraMode?.addEventListener('change', toggleCameraVision);
 
   gestureBar.addEventListener('click', (event) => {
     const button = event.target.closest('.gesture-btn');
@@ -2907,6 +3023,29 @@ function registerEventListeners() {
   chatInput.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') {
       chatInput.blur();
+      return;
+    }
+    if (event.key === 'ArrowUp' && chatPromptHistory.length > 0) {
+      event.preventDefault();
+      if (chatHistoryCursor === -1) {
+        chatHistoryCursor = chatPromptHistory.length - 1;
+      } else if (chatHistoryCursor > 0) {
+        chatHistoryCursor -= 1;
+      }
+      chatInput.value = chatPromptHistory[chatHistoryCursor] || '';
+      chatForm.classList.toggle('has-text', chatInput.value.trim().length > 0);
+      return;
+    }
+    if (event.key === 'ArrowDown' && chatHistoryCursor !== -1) {
+      event.preventDefault();
+      if (chatHistoryCursor < chatPromptHistory.length - 1) {
+        chatHistoryCursor += 1;
+        chatInput.value = chatPromptHistory[chatHistoryCursor] || '';
+      } else {
+        chatHistoryCursor = -1;
+        chatInput.value = '';
+      }
+      chatForm.classList.toggle('has-text', chatInput.value.trim().length > 0);
     }
   });
 

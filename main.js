@@ -25,7 +25,7 @@ const DEFAULT_MODEL_CONFIG = {
   chainColor: '#f1f5f9',
   pendantColor: '#fbbf24',
   showRgbAura: true,
-  cameraDistance: 0.56,
+  cameraDistance: 0.62,
   avatarMood: 'happy'
 };
 
@@ -97,16 +97,16 @@ function createWindow() {
   const primaryDisplay = screen.getPrimaryDisplay();
   const { width: screenWidth, height: screenHeight } = primaryDisplay.workAreaSize;
 
-  const defaultWidth = 320;
-  const defaultHeight = 440;
+  const defaultWidth = 272;
+  const defaultHeight = 374;
 
   mainWindow = new BrowserWindow({
     width: defaultWidth,
     height: defaultHeight,
     x: Math.max(0, screenWidth - defaultWidth - 24),
     y: Math.max(0, screenHeight - defaultHeight - 24),
-    minWidth: 250,
-    minHeight: 330,
+    minWidth: 230,
+    minHeight: 310,
     frame: false,
     transparent: true,
     alwaysOnTop: true,
@@ -146,7 +146,7 @@ function createWindow() {
           allowWindowClose = true;
           mainWindow.close();
         }
-      }, 3400);
+      }, 3900);
     }
   });
 
@@ -260,9 +260,9 @@ function launchViaWindowsStart(target) {
   });
 }
 
-function launchDirectExe(exePath) {
+function launchDirectExe(exePath, args = []) {
   return new Promise((resolve, reject) => {
-    const child = spawn(exePath, [], {
+    const child = spawn(exePath, args, {
       detached: true,
       stdio: 'ignore',
       windowsHide: false
@@ -273,6 +273,67 @@ function launchDirectExe(exePath) {
       resolve();
     }, 120);
   });
+}
+
+function getVsCodeExePath() {
+  const localAppData = process.env.LOCALAPPDATA || '';
+  const programFiles = process.env.ProgramFiles || 'C:\\Program Files';
+  return (
+    findExistingPath([
+      path.join(localAppData, 'Programs', 'Microsoft VS Code', 'Code.exe'),
+      path.join(programFiles, 'Microsoft VS Code', 'Code.exe'),
+      'D:\\Microsoft VS Code\\Code.exe'
+    ]) || ''
+  );
+}
+
+function resolveTargetFileOrFolder(target) {
+  const raw = String(target || '').trim();
+  if (!raw) return null;
+
+  const directCandidates = getCandidateFolders(raw);
+  if (directCandidates.length > 0) {
+    return directCandidates[0];
+  }
+
+  const searchRoots = dedupeExistingDirs([
+    app.getPath('desktop'),
+    path.join(os.homedir(), 'Desktop'),
+    app.getPath('downloads'),
+    app.getPath('documents'),
+    app.getPath('pictures'),
+    'D:\\'
+  ]);
+
+  for (const root of searchRoots) {
+    const found = searchDirectoryMatches(root, raw, 4, 5);
+    if (found.length > 0) {
+      return found[0].path;
+    }
+  }
+  return null;
+}
+
+async function openTargetInVsCode(targetPath) {
+  const exe = getVsCodeExePath();
+  if (exe) {
+    await launchDirectExe(exe, [targetPath]);
+    return;
+  }
+  await launchDirectExe('cmd.exe', ['/c', 'code', targetPath]);
+}
+
+async function openTargetInExplorer(targetPath) {
+  try {
+    const stat = fs.statSync(targetPath);
+    if (stat.isDirectory()) {
+      await launchDirectExe('explorer.exe', [targetPath]);
+    } else {
+      await launchDirectExe('explorer.exe', [`/select,${targetPath}`]);
+    }
+  } catch {
+    await shell.openPath(targetPath);
+  }
 }
 
 function launchStartMenuApp(query) {
@@ -537,11 +598,7 @@ async function resolveAndLaunchApp(rawName) {
   }
 
   if (appName.includes('code') || appName.includes('vscode')) {
-    const exe = findExistingPath([
-      path.join(localAppData, 'Programs', 'Microsoft VS Code', 'Code.exe'),
-      path.join(programFiles, 'Microsoft VS Code', 'Code.exe'),
-      'D:\\Microsoft VS Code\\Code.exe'
-    ]);
+    const exe = getVsCodeExePath();
     if (exe) {
       await launchDirectExe(exe);
       return { ok: true, message: 'Opened VS Code.' };
@@ -961,15 +1018,45 @@ async function executeWindowsTask(name, args = {}) {
 
     case 'open_file_or_folder': {
       const target = typeof args.target === 'string' ? args.target.trim() : '';
+      const openInRaw = String(args.openIn || (args.openInVscode ? 'vscode' : 'default')).trim().toLowerCase();
       if (!target) {
         return { ok: false, error: 'Please specify a file or folder name/path to open.' };
       }
 
+      const openResolvedPath = async (resolvedPath) => {
+        if (openInRaw === 'vscode' || openInRaw === 'code') {
+          await openTargetInVsCode(resolvedPath);
+          return { ok: true, path: resolvedPath, openIn: 'vscode', message: `Opened ${resolvedPath} in VS Code.` };
+        }
+        if (openInRaw === 'explorer') {
+          await openTargetInExplorer(resolvedPath);
+          return { ok: true, path: resolvedPath, openIn: 'explorer', message: `Opened ${resolvedPath} in File Explorer.` };
+        }
+        const errMsg = await shell.openPath(resolvedPath);
+        if (errMsg) return { ok: false, error: errMsg };
+        return { ok: true, path: resolvedPath, message: `Opened ${resolvedPath}` };
+      };
+
       const directCandidates = getCandidateFolders(target);
       if (directCandidates.length > 0) {
-        const errMsg = await shell.openPath(directCandidates[0]);
-        if (errMsg) return { ok: false, error: errMsg };
-        return { ok: true, path: directCandidates[0], message: `Opened ${directCandidates[0]}` };
+        return await openResolvedPath(directCandidates[0]);
+      }
+
+      // Check if an open File Explorer or VS Code window already matches that title
+      if (openInRaw !== 'vscode') {
+        try {
+          const focusOut = await runPowerShellScript(
+            'focus-window.ps1',
+            ['-Action', 'focus', '-Target', target, '-AppFilter', openInRaw === 'explorer' ? 'explorer' : 'all', '-ExcludePid', String(process.pid)],
+            true
+          );
+          if (focusOut.startsWith('FOCUSED:')) {
+            const focusedTitle = focusOut.slice('FOCUSED:'.length);
+            return { ok: true, focused: focusedTitle, message: `Opened window "${focusedTitle}".` };
+          }
+        } catch {
+          // Continue to filesystem search
+        }
       }
 
       // Search standard locations recursively up to 4 levels
@@ -985,14 +1072,72 @@ async function executeWindowsTask(name, args = {}) {
       for (const root of searchRoots) {
         const found = searchDirectoryMatches(root, target, 4, 5);
         if (found.length > 0) {
-          const best = found[0].path;
-          const errMsg = await shell.openPath(best);
-          if (errMsg) return { ok: false, error: errMsg };
-          return { ok: true, path: best, message: `Opened ${best}` };
+          return await openResolvedPath(found[0].path);
         }
       }
 
-      return { ok: false, error: `Could not find "${target}" in Desktop, Downloads, Documents, Pictures, or D:\\.` };
+      return { ok: false, error: `Could not find "${target}" in Desktop, Downloads, Documents, Pictures, D:\\, or open windows.` };
+    }
+
+    case 'open_in_vscode': {
+      const target = typeof args.target === 'string' ? args.target.trim() : '';
+      if (!target) {
+        const exe = getVsCodeExePath();
+        if (exe) {
+          await launchDirectExe(exe);
+        } else {
+          await launchViaWindowsStart('code');
+        }
+        return { ok: true, message: 'Opened VS Code.' };
+      }
+
+      const resolved = resolveTargetFileOrFolder(target);
+      if (resolved) {
+        await openTargetInVsCode(resolved);
+        return { ok: true, path: resolved, message: `Opened ${resolved} in VS Code.` };
+      }
+
+      try {
+        const focusOut = await runPowerShellScript(
+          'focus-window.ps1',
+          ['-Action', 'focus', '-Target', target, '-AppFilter', 'vscode', '-ExcludePid', String(process.pid)],
+          true
+        );
+        if (focusOut.startsWith('FOCUSED:')) {
+          const focusedTitle = focusOut.slice('FOCUSED:'.length);
+          return { ok: true, focused: focusedTitle, message: `Switched to VS Code window "${focusedTitle}".` };
+        }
+      } catch {
+        // Ignore focus error
+      }
+
+      return { ok: false, error: `Could not find file, folder, or VS Code window matching "${target}".` };
+    }
+
+    case 'focus_window': {
+      const target = typeof args.target === 'string' ? args.target.trim() : '';
+      const source = typeof args.source === 'string' ? args.source.trim().toLowerCase() : 'all';
+      const out = await runPowerShellScript(
+        'focus-window.ps1',
+        ['-Action', 'focus', '-Target', target, '-AppFilter', source || 'all', '-ExcludePid', String(process.pid)],
+        true
+      );
+      if (out.startsWith('FOCUSED:')) {
+        const label = out.slice('FOCUSED:'.length);
+        return { ok: true, focused: label, message: `Opened window "${label}".` };
+      }
+      if (target) {
+        const resolved = resolveTargetFileOrFolder(target);
+        if (resolved) {
+          if (source === 'vscode' || source === 'code') {
+            await openTargetInVsCode(resolved);
+            return { ok: true, path: resolved, message: `Opened ${resolved} in VS Code.` };
+          }
+          await openTargetInExplorer(resolved);
+          return { ok: true, path: resolved, message: `Opened ${resolved} in File Explorer.` };
+        }
+      }
+      return { ok: false, error: `No open window found matching "${target || source}".` };
     }
 
     case 'type_or_press_keys': {
@@ -1026,6 +1171,28 @@ async function executeWindowsTask(name, args = {}) {
 
     case 'vscode_edit_code': {
       const action = typeof args.action === 'string' && args.action.trim() ? args.action.trim() : 'write';
+      const lowerAction = action.toLowerCase();
+      if (lowerAction === 'open' || lowerAction === 'open_file' || lowerAction === 'open_folder') {
+        const target = String(args.target || args.path || args.text || '').trim();
+        if (!target) {
+          return { ok: false, error: 'Specify target path or folder name to open in VS Code.' };
+        }
+        const resolved = resolveTargetFileOrFolder(target);
+        if (!resolved) {
+          return { ok: false, error: `Could not find "${target}" to open in VS Code.` };
+        }
+        await openTargetInVsCode(resolved);
+        return { ok: true, action: lowerAction, path: resolved, message: `VS Code: opened ${resolved}` };
+      }
+      if (lowerAction === 'focus') {
+        const target = String(args.target || args.text || '').trim();
+        await runPowerShellScript(
+          'focus-window.ps1',
+          ['-Action', 'focus', '-Target', target, '-AppFilter', 'vscode', '-ExcludePid', String(process.pid)],
+          true
+        );
+        return { ok: true, action: 'focus', message: target ? `Focused VS Code (${target})` : 'Focused VS Code.' };
+      }
       const line = typeof args.line === 'number' && args.line > 0 ? Math.round(args.line) : 0;
       const count = typeof args.count === 'number' && args.count > 0 ? Math.min(100, Math.round(args.count)) : 1;
       const text = typeof args.text === 'string' ? args.text : '';

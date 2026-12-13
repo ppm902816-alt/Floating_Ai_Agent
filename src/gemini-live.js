@@ -67,13 +67,17 @@ const WINDOWS_TOOL_DECLARATIONS = [
   {
     name: 'vscode_edit_code',
     description:
-      'Focus Visual Studio Code (VS Code) and directly write, insert, delete lines, replace lines, find-and-replace/modify code, comment, format, save, undo, or run terminal commands inside the user\'s open VS Code file.',
+      'Focus Visual Studio Code (VS Code), open any file/folder/workspace window in VS Code, or directly write, insert, delete lines, replace lines, find-and-replace/modify code, comment, format, save, undo, or run terminal commands inside the user\'s open VS Code file.',
     parameters: {
       type: 'OBJECT',
       properties: {
         action: {
           type: 'STRING',
-          description: 'Action: "insert_at_line" / "write_code" (paste code at cursor or line), "delete_line" / "delete_lines" (delete Count lines at Line via Ctrl+Shift+K), "replace_line" / "replace_lines" (replace Count lines at Line with text), "modify_code" (replace exact findText with replaceText in the active VS Code file), "replace_all" (replace whole file code), "go_to_line", "comment_line", "format", "save", "undo", "redo", or "run_terminal".'
+          description: 'Action: "open" / "open_file" / "open_folder" (open target in VS Code), "focus" (switch to open VS Code window), "insert_at_line" / "write_code" (paste code at cursor or line), "delete_line" / "delete_lines" (delete Count lines at Line via Ctrl+Shift+K), "replace_line" / "replace_lines" (replace Count lines at Line with text), "modify_code" (replace exact findText with replaceText in the active VS Code file), "replace_all" (replace whole file code), "go_to_line", "comment_line", "format", "save", "undo", "redo", or "run_terminal".'
+        },
+        target: {
+          type: 'STRING',
+          description: 'Folder/file name, alias, or Windows path when action is "open" or "focus".'
         },
         line: {
           type: 'INTEGER',
@@ -110,13 +114,13 @@ const WINDOWS_TOOL_DECLARATIONS = [
   {
     name: 'perform_avatar_gesture',
     description:
-      'Perform an expressive physical 3D avatar gesture & facial emotion on Ganpat. Use "frustrated" when frustrated, "sleepy" when sleepy/tired/wanting sleep, "hungry" when hungry/wanting more food, or standard gestures ("namaste", "handup", "thumbup", "ok", "shrug").',
+      'Perform an expressive physical 3D avatar gesture & facial emotion on Ganpat. Use "pointing" when pointing out something, "reading" when reading, "typing" when typing code/text, "sleeping" when sleepy/closing, "frustrated" when frustrated, "sleepy" when tired, "hungry" when hungry/wanting more food, or standard gestures ("namaste", "handup", "thumbup", "ok", "shrug").',
     parameters: {
       type: 'OBJECT',
       properties: {
         gesture: {
           type: 'STRING',
-          description: 'Gesture name: "frustrated", "sleepy", "hungry", "namaste", "handup", "thumbup", "ok", or "shrug".'
+          description: 'Gesture name: "pointing", "reading", "typing", "sleeping", "frustrated", "sleepy", "hungry", "namaste", "handup", "thumbup", "ok", or "shrug".'
         },
         durationSec: {
           type: 'NUMBER',
@@ -260,16 +264,52 @@ const WINDOWS_TOOL_DECLARATIONS = [
   {
     name: 'open_file_or_folder',
     description:
-      'Physically open a file or folder in Windows File Explorer (e.g. "downloads", "D:\\DSA practice", "resume.pdf", or any file/folder name or path).',
+      'Directly open any file, folder, or open Explorer window in Windows File Explorer, VS Code, or its default app (e.g. "downloads", "D:\\DSA practice", "floating-ai-avatar", "resume.pdf").',
     parameters: {
       type: 'OBJECT',
       properties: {
         target: {
           type: 'STRING',
-          description: 'Folder alias, full Windows path, or file/folder name to open.'
+          description: 'Folder alias, full Windows path, window title, or file/folder name to open.'
+        },
+        openIn: {
+          type: 'STRING',
+          description: 'Where to open it: "default", "explorer" (open directly in File Explorer), or "vscode" (open directly in VS Code).'
         }
       },
       required: ['target']
+    }
+  },
+  {
+    name: 'open_in_vscode',
+    description:
+      'Directly open any folder, project, or file in VS Code, or switch to an already-open VS Code window by name/title.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        target: {
+          type: 'STRING',
+          description: 'Folder name, project name, file path, or VS Code window title to open.'
+        }
+      }
+    }
+  },
+  {
+    name: 'focus_window',
+    description:
+      'Directly bring any open window from File Explorer, VS Code, or Windows desktop to the foreground (or open the folder if closed).',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        target: {
+          type: 'STRING',
+          description: 'Window title, folder name, or app/project name to open/focus.'
+        },
+        source: {
+          type: 'STRING',
+          description: 'Optional source filter: "all", "explorer", or "vscode".'
+        }
+      }
     }
   },
   {
@@ -758,12 +798,13 @@ export class GeminiLiveClient {
               'SAME-LANGUAGE RULE: ALWAYS reply ONLY in the exact same language that Pranav used in his question! If Pranav asks in English, speak ONLY in crisp natural Indian English. If he asks in Hindi, speak ONLY in natural Hindi. If he asks in Marathi, speak ONLY in natural Marathi. NEVER translate or repeat your answer in multiple languages.',
               'LISTENING SKILL: Pay close attention to Pranav\'s Indian English, Hindi, Marathi, and Hinglish pronunciation, soft speech, and natural pauses. Respond promptly as soon as he finishes his sentence, and if any word is genuinely unclear, ask briefly in his same language rather than guessing wrong facts.',
               'CRITICAL ANTI-REPEAT RULE: Speak your answer STRICTLY ONCE in one clean, concise continuous sentence or short paragraph and STOP immediately. NEVER repeat the same sentence twice, NEVER paraphrase yourself again right after speaking, NEVER call react_with_emoji during normal speech (matching emojis appear automatically synced with your voice!), and after any toolResponse give at most one brief 1-sentence confirmation without repeating anything said before.',
-              'VS CODE CODE EDITING: Whenever Pranav asks you to edit, delete, modify, fix, format, save, or write code in Visual Studio Code (VS Code), call read_screen_content first if you need exact line numbers or current code, and then call vscode_edit_code with exact line, count, findText/replaceText, or code text (and save: true if asked to save).',
+              'VS CODE & FILE EXPLORER DIRECT WINDOWS: Whenever Pranav asks you to open any folder, file, or open window from File Explorer OR open any folder/file directly in VS Code, use open_file_or_folder (with openIn: "explorer" or "vscode"), open_in_vscode, or focus_window! For editing/writing/deleting/modifying code in VS Code, call read_screen_content first if you need line numbers, and then call vscode_edit_code.',
+              'EXPRESSIVE GESTURES: Call perform_avatar_gesture with "pointing" when pointing out files/items, "reading" when reading, "typing" whenever typing or writing text/code, "frustrated" when frustrated, "sleepy" when tired, or "hungry" when hungry!',
               'OWNER FACE RECOGNITION & CAMERA: Pranav is an Indian young man wearing dark black round glasses. When camera vision is ON, recognize Pranav when you see him and accurately identify any product or object he holds up in his hand.',
               'EMOJI REACTIONS: Emojis are automatically triggered instantly in sync with your spoken words and app actions, so do NOT pause mid-sentence to call react_with_emoji unless Pranav explicitly asks you to display a specific emoji.',
               'SCREEN READING RULE: You can actively read Pranav\'s laptop screen! Whenever Pranav asks you to read, explain, check, or inspect ANYTHING on his screen (text, errors, code, notifications, websites, chats), ALWAYS call read_screen_content IMMEDIATELY so you read the exact visible text word-for-word, alongside watching the live screen frames.',
               'CHROME APP ICON EMOJI RULE: Whenever Pranav orders you to open any Chrome/web app or Windows app, call the open tool (open_website / search_in_chrome / open_gmail / play_youtube_video / open_windows_app) AND always show/mention that exact app\'s icon emoji (e.g. Chrome 🌐, Google 🔍, YouTube ▶️, Gmail 📧, WhatsApp 💬, Drive 🗂️, Docs 📄, Sheets 📊, Maps 🗺️, Calendar 📅, Meet 📹, ChatGPT 🤖, Gemini ✨, GitHub 🐙, Canva 🖌️, Figma 🎨, Instagram 📸, LinkedIn 💼, Spotify 🎵, Netflix 🍿, Amazon 🛒, Flipkart 🛍️, VS Code 💻, Calculator 🧮).',
-              'EXPRESSIVE GESTURES: Call perform_avatar_gesture with "frustrated" when showing frustration, "sleepy" when tired or wanting sleep, or "hungry" when wanting more food!',
+              'EXPRESSIVE GESTURES: Call perform_avatar_gesture with "pointing", "reading", "typing", "frustrated", "sleepy", "hungry", or "sleeping" as appropriate!',
               'CRITICAL RULE FOR CODE & IMAGES: You CAN generate AI images, edit photos, and write/show real code! Never say you cannot generate images or give code.',
               'SCREENSHOT vs GENERATE IMAGE vs EDIT PHOTO (NEVER CONFUSE THESE):',
               '1) take_screenshot: ONLY captures a screenshot of Pranav\'s current laptop screen/Desktop. NEVER call take_screenshot or modify_desktop_image when Pranav asks you to create, draw, or generate a new picture!',
