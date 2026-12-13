@@ -10,6 +10,89 @@ let mainWindow = null;
 let localBackendPort = null;
 let allowWindowClose = false;
 
+const DEFAULT_MODEL_CONFIG = {
+  glassesShape: 'round',
+  glassesFrameColor: '#050507',
+  glassesLensColor: '#05070c',
+  glassesLensOpacity: 0.86,
+  jacketColor: '#d6dde8',
+  lapelColor: '#ebf0f7',
+  innerColor: '#090a0f',
+  pantsColor: '#1e293b',
+  skinTone: '#d89d76',
+  hairDarkness: 0.86,
+  showChain: true,
+  chainColor: '#f1f5f9',
+  pendantColor: '#fbbf24',
+  showRgbAura: true,
+  cameraDistance: 0.56,
+  avatarMood: 'happy'
+};
+
+function getModelConfigPath() {
+  return path.join(app.getPath('userData'), 'model-config.json');
+}
+
+function normalizeModelConfig(raw = {}) {
+  const clampNum = (v, min, max, fallback) => {
+    const n = Number(v);
+    return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : fallback;
+  };
+  const validHex = (v, fallback) =>
+    typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v.trim()) ? v.trim() : fallback;
+  const shape = ['round', 'square', 'none'].includes(raw.glassesShape)
+    ? raw.glassesShape
+    : DEFAULT_MODEL_CONFIG.glassesShape;
+  const mood = ['happy', 'neutral', 'angry', 'sleepy', 'hungry'].includes(raw.avatarMood)
+    ? raw.avatarMood
+    : DEFAULT_MODEL_CONFIG.avatarMood;
+
+  return {
+    glassesShape: shape,
+    glassesFrameColor: validHex(raw.glassesFrameColor, DEFAULT_MODEL_CONFIG.glassesFrameColor),
+    glassesLensColor: validHex(raw.glassesLensColor, DEFAULT_MODEL_CONFIG.glassesLensColor),
+    glassesLensOpacity: clampNum(raw.glassesLensOpacity, 0.15, 0.96, DEFAULT_MODEL_CONFIG.glassesLensOpacity),
+    jacketColor: validHex(raw.jacketColor, DEFAULT_MODEL_CONFIG.jacketColor),
+    lapelColor: validHex(raw.lapelColor, DEFAULT_MODEL_CONFIG.lapelColor),
+    innerColor: validHex(raw.innerColor, DEFAULT_MODEL_CONFIG.innerColor),
+    pantsColor: validHex(raw.pantsColor, DEFAULT_MODEL_CONFIG.pantsColor),
+    skinTone: validHex(raw.skinTone, DEFAULT_MODEL_CONFIG.skinTone),
+    hairDarkness: clampNum(raw.hairDarkness, 0, 0.95, DEFAULT_MODEL_CONFIG.hairDarkness),
+    showChain: typeof raw.showChain === 'boolean' ? raw.showChain : DEFAULT_MODEL_CONFIG.showChain,
+    chainColor: validHex(raw.chainColor, DEFAULT_MODEL_CONFIG.chainColor),
+    pendantColor: validHex(raw.pendantColor, DEFAULT_MODEL_CONFIG.pendantColor),
+    showRgbAura: typeof raw.showRgbAura === 'boolean' ? raw.showRgbAura : DEFAULT_MODEL_CONFIG.showRgbAura,
+    cameraDistance: clampNum(raw.cameraDistance, 0.4, 0.78, DEFAULT_MODEL_CONFIG.cameraDistance),
+    avatarMood: mood
+  };
+}
+
+function readModelConfig() {
+  try {
+    const file = getModelConfigPath();
+    if (fs.existsSync(file)) {
+      const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
+      return normalizeModelConfig(parsed);
+    }
+  } catch (err) {
+    console.warn('[ModelConfig] Could not read saved config:', err.message);
+  }
+  return { ...DEFAULT_MODEL_CONFIG };
+}
+
+function writeModelConfig(partial = {}) {
+  const merged = normalizeModelConfig({ ...readModelConfig(), ...partial });
+  try {
+    fs.writeFileSync(getModelConfigPath(), JSON.stringify(merged, null, 2), 'utf8');
+  } catch (err) {
+    console.warn('[ModelConfig] Could not save config:', err.message);
+  }
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('model-config-updated', merged);
+  }
+  return merged;
+}
+
 function createWindow() {
   const primaryDisplay = screen.getPrimaryDisplay();
   const { width: screenWidth, height: screenHeight } = primaryDisplay.workAreaSize;
@@ -1123,6 +1206,23 @@ function registerIpcHandlers() {
     return localBackendPort ? `http://127.0.0.1:${localBackendPort}` : '';
   });
 
+  ipcMain.handle('get-model-config', () => {
+    return readModelConfig();
+  });
+
+  ipcMain.handle('save-model-config', (_event, partial) => {
+    return writeModelConfig(partial || {});
+  });
+
+  ipcMain.handle('open-model-studio', async () => {
+    if (!localBackendPort) {
+      return { ok: false, error: 'Model Studio server is not ready yet.' };
+    }
+    const url = `http://127.0.0.1:${localBackendPort}/model-studio`;
+    await shell.openExternal(url);
+    return { ok: true, url };
+  });
+
   ipcMain.on('shutdown-app', () => {
     allowWindowClose = true;
     if (mainWindow && !mainWindow.isDestroyed()) {
@@ -1653,7 +1753,7 @@ function startLocalBackendServer() {
   return new Promise((resolve) => {
     const server = http.createServer((req, res) => {
       res.setHeader('Access-Control-Allow-Origin', '*');
-      res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
       res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
 
       if (req.method === 'OPTIONS') {
@@ -1662,14 +1762,76 @@ function startLocalBackendServer() {
         return;
       }
 
-      if (req.method === 'POST' && (req.url === '/api/edit-image' || req.url === '/api/generate-image')) {
+      const reqPath = (req.url || '/').split('?')[0];
+
+      if (req.method === 'GET' && (reqPath === '/model-studio' || reqPath === '/model-studio.html')) {
+        const candidates = [
+          path.join(__dirname, 'public', 'model-studio.html'),
+          path.join(__dirname, 'dist', 'model-studio.html')
+        ];
+        const studioPath = candidates.find((p) => fs.existsSync(p));
+        if (!studioPath) {
+          res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+          res.end('Model Studio page not found.');
+          return;
+        }
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end(fs.readFileSync(studioPath, 'utf8'));
+        return;
+      }
+
+      if (req.method === 'GET' && reqPath === '/api/model-config') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true, config: readModelConfig() }));
+        return;
+      }
+
+      if (req.method === 'POST' && reqPath === '/api/model-config') {
+        const chunks = [];
+        req.on('data', (chunk) => chunks.push(chunk));
+        req.on('end', () => {
+          try {
+            const raw = Buffer.concat(chunks).toString('utf8');
+            const payload = raw ? JSON.parse(raw) : {};
+            const saved = writeModelConfig(payload);
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ ok: true, config: saved }));
+          } catch (err) {
+            res.writeHead(400, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ ok: false, error: err.message || 'Invalid model config.' }));
+          }
+        });
+        return;
+      }
+
+      if (req.method === 'POST' && reqPath === '/api/model-action') {
+        const chunks = [];
+        req.on('data', (chunk) => chunks.push(chunk));
+        req.on('end', () => {
+          try {
+            const raw = Buffer.concat(chunks).toString('utf8');
+            const payload = raw ? JSON.parse(raw) : {};
+            if (mainWindow && !mainWindow.isDestroyed()) {
+              mainWindow.webContents.send('model-action', payload);
+            }
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ ok: true }));
+          } catch (err) {
+            res.writeHead(400, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ ok: false, error: err.message || 'Invalid action payload.' }));
+          }
+        });
+        return;
+      }
+
+      if (req.method === 'POST' && (reqPath === '/api/edit-image' || reqPath === '/api/generate-image')) {
         const chunks = [];
         req.on('data', (chunk) => chunks.push(chunk));
         req.on('end', async () => {
           try {
             const raw = Buffer.concat(chunks).toString('utf8');
             const payload = raw ? JSON.parse(raw) : {};
-            const result = req.url === '/api/generate-image'
+            const result = reqPath === '/api/generate-image'
               ? await processGenerateAiImage(payload)
               : await processImageWithLocalBackend(payload);
             res.writeHead(200, { 'Content-Type': 'application/json' });

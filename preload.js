@@ -11,7 +11,20 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
   runWindowsTask: (name, args) => ipcRenderer.invoke('run-windows-task', { name, args }),
   getBackendUrl: () => ipcRenderer.invoke('get-backend-url'),
+  getModelConfig: () => ipcRenderer.invoke('get-model-config'),
+  saveModelConfig: (partial) => ipcRenderer.invoke('save-model-config', partial),
+  openModelStudio: () => ipcRenderer.invoke('open-model-studio'),
   shutdownApp: () => ipcRenderer.send('shutdown-app'),
+  onModelConfigUpdated: (callback) => {
+    const handler = (_event, config) => callback(config);
+    ipcRenderer.on('model-config-updated', handler);
+    return () => ipcRenderer.removeListener('model-config-updated', handler);
+  },
+  onModelAction: (callback) => {
+    const handler = (_event, payload) => callback(payload);
+    ipcRenderer.on('model-action', handler);
+    return () => ipcRenderer.removeListener('model-action', handler);
+  },
   onToggleMicShortcut: (callback) => {
     const handler = () => callback();
     ipcRenderer.on('toggle-mic-mute', handler);

@@ -4,8 +4,8 @@ class PcmProcessor extends AudioWorkletProcessor {
   constructor() {
     super();
     this.targetSampleRate = 16000;
-    // 640 samples @ 16kHz = 40ms chunks (halves WS/IPC overhead while staying low-latency)
-    this.chunkSamples = 640;
+    // 320 samples @ 16kHz = 20ms chunks for fast real-time VAD and low-latency audio streaming
+    this.chunkSamples = 320;
     this.pcmBytes = new Uint8Array(this.chunkSamples * 2);
     this.pcmView = new DataView(this.pcmBytes.buffer);
     this.b64Buffer = new Array(Math.ceil((this.chunkSamples * 2) / 3) * 4);
@@ -82,43 +82,22 @@ class PcmProcessor extends AudioWorkletProcessor {
       this.sampleIndex = 0;
       this.chunkEnergySq = 0;
 
-      // While the avatar is playing audio, drop speaker echo completely
-      // so laptop speaker bleed can never feed back into Gemini and cause repeated sentences.
+      // While the avatar is playing audio, briefly pause mic upload so speaker bleed doesn't trigger echo loops
       if (this.avatarSpeaking) {
-        this.speechHangoverChunks = 0;
         return;
       }
 
-      if (rms >= 0.009) {
-        this.speechHangoverChunks = 18; // ~720ms tail after active speech
-        this.quietCounter = 0;
-        if (rms >= 0.015) {
-          const nowMs = currentTime * 1000;
-          if (nowMs - this.lastListeningNotifyMs > 650) {
-            this.lastListeningNotifyMs = nowMs;
-            this.port.postMessage({ type: 'listening', rms });
-          }
+      if (rms >= 0.012) {
+        const nowMs = currentTime * 1000;
+        if (nowMs - this.lastListeningNotifyMs > 650) {
+          this.lastListeningNotifyMs = nowMs;
+          this.port.postMessage({ type: 'listening', rms });
         }
-        const base64 = this.encodeChunkToBase64();
-        this.port.postMessage({ type: 'audio', data: base64 });
-        return;
       }
 
-      if (this.speechHangoverChunks > 0) {
-        this.speechHangoverChunks -= 1;
-        const base64 = this.encodeChunkToBase64();
-        this.port.postMessage({ type: 'audio', data: base64 });
-        return;
-      }
-
-      // When room is silent, throttle keepalive chunks cleanly (~320ms) and zero out background noise
-      this.quietCounter += 1;
-      if (this.quietCounter >= 8) {
-        this.quietCounter = 0;
-        this.pcmBytes.fill(0);
-        const silentB64 = this.encodeChunkToBase64();
-        this.port.postMessage({ type: 'audio', data: silentB64 });
-      }
+      // Always stream continuous 20ms PCM frames so Gemini's VAD catches soft speech starts/ends accurately
+      const base64 = this.encodeChunkToBase64();
+      this.port.postMessage({ type: 'audio', data: base64 });
     }
   }
 

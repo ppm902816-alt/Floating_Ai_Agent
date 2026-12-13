@@ -60,6 +60,7 @@ const btnMenuChat = document.getElementById('btn-menu-chat');
 const btnMenuConnect = document.getElementById('btn-menu-connect');
 const btnMenuConnectLabel = document.getElementById('btn-menu-connect-label');
 const btnMenuFloat = document.getElementById('btn-menu-float');
+const btnMenuStudio = document.getElementById('btn-menu-studio');
 const btnBarHide = document.getElementById('btn-bar-hide');
 const btnMenuHideLabel = document.getElementById('btn-menu-hide-label');
 const btnBarSettings = document.getElementById('btn-bar-settings');
@@ -97,6 +98,29 @@ let hasGreetedThisLaunch = false;
 let isModelHidden = false;
 localStorage.removeItem(HIDE_MODEL_STORAGE_KEY);
 let isRgbEnabled = localStorage.getItem(RGB_GLOW_STORAGE_KEY) !== 'false';
+const DEFAULT_MODEL_CONFIG = {
+  glassesShape: 'round',
+  glassesFrameColor: '#050507',
+  glassesLensColor: '#05070c',
+  glassesLensOpacity: 0.86,
+  jacketColor: '#d6dde8',
+  lapelColor: '#ebf0f7',
+  innerColor: '#090a0f',
+  pantsColor: '#1e293b',
+  skinTone: '#d89d76',
+  hairDarkness: 0.86,
+  showChain: true,
+  chainColor: '#f1f5f9',
+  pendantColor: '#fbbf24',
+  showRgbAura: true,
+  cameraDistance: 0.56,
+  avatarMood: 'happy'
+};
+let currentModelConfig = { ...DEFAULT_MODEL_CONFIG };
+const avatarHeadMaterials = [];
+const avatarBodyMaterials = [];
+const avatarOutfitTopMaterials = [];
+const avatarOutfitBottomMaterials = [];
 let countdownInterval = null;
 let countdownRemainingSec = 0;
 let countdownLabel = '';
@@ -137,8 +161,8 @@ let pendingSpeechEmoji = null;
 let speakingGestureTimer = null;
 let speakingGestureIndex = 0;
 
-// Low-latency playback jitter buffer (36ms prevents chunk underruns & early onEnd)
-const INITIAL_JITTER_BUFFER_MS = 36;
+// Ultra-low-latency playback jitter buffer (12ms minimizes speech delay)
+const INITIAL_JITTER_BUFFER_MS = 12;
 let prebufferChunks = [];
 let prebufferMs = 0;
 let prebufferSampleRate = 24000;
@@ -986,9 +1010,19 @@ function createArcReactorBackdrop() {
   arcReactorMid = midTorus;
 }
 
-function applyBlackHairToHeadMaterial(mat) {
-  mat.color.setHex(0xd89d76);
+function applyBlackHairToHeadMaterial(mat, config = currentModelConfig) {
+  mat.color.set(config.skinTone || DEFAULT_MODEL_CONFIG.skinTone);
+  if (mat.userData?.ganpatHairUniforms) {
+    mat.userData.ganpatHairUniforms.uHairDarkness.value = Number(config.hairDarkness ?? 0.86);
+    return;
+  }
+  const uniforms = {
+    uHairDarkness: { value: Number(config.hairDarkness ?? 0.86) }
+  };
+  mat.userData = mat.userData || {};
+  mat.userData.ganpatHairUniforms = uniforms;
   mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uHairDarkness = uniforms.uHairDarkness;
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
@@ -1002,31 +1036,55 @@ function applyBlackHairToHeadMaterial(mat) {
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <common>',
-        '#include <common>\nvarying vec2 vJarvisHeadUv;'
+        '#include <common>\nuniform float uHairDarkness;\nvarying vec2 vJarvisHeadUv;'
       )
       .replace(
         '#include <map_fragment>',
         `#include <map_fragment>
         // Keep the central face (eyes, forehead, nose, cheeks, mouth) 100% untouched;
-        // darken only scalp hair in the outer crown/side UV zone cleanly to jet black.
+        // darken only scalp hair in the outer crown/side UV zone cleanly based on uHairDarkness.
         bool inFaceCenter = (vJarvisHeadUv.x > 0.34) && (vJarvisHeadUv.x < 0.66) && (vJarvisHeadUv.y > 0.13) && (vJarvisHeadUv.y < 0.72);
         bool inHairZone = !inFaceCenter && ((vJarvisHeadUv.y < 0.22) || (vJarvisHeadUv.x < 0.34 && vJarvisHeadUv.y < 0.64) || (vJarvisHeadUv.x > 0.66 && vJarvisHeadUv.y < 0.64));
         if (inHairZone) {
           float hairMask = smoothstep(0.26, 0.16, diffuseColor.r);
-          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 0.14, hairMask);
+          float darkenFactor = clamp(1.0 - uHairDarkness, 0.05, 1.0);
+          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * darkenFactor, hairMask);
         }`
       );
   };
-  mat.customProgramCacheKey = () => 'jarvis-black-hair-uv-v2';
+  mat.customProgramCacheKey = () => 'jarvis-black-hair-uv-v3';
   mat.needsUpdate = true;
 }
 
-function attachOwnerGlassesToHead() {
+function disposeGroupMeshes(group) {
+  if (!group) return;
+  group.traverse((child) => {
+    if (child.isMesh) {
+      child.geometry?.dispose?.();
+      if (Array.isArray(child.material)) {
+        child.material.forEach((m) => m?.dispose?.());
+      } else {
+        child.material?.dispose?.();
+      }
+    }
+  });
+}
+
+function attachOwnerGlassesToHead(config = currentModelConfig) {
   if (!head?.armature) return;
   const headBone = head.armature.getObjectByName('Head');
   const leftEye = head.armature.getObjectByName('LeftEye');
   const rightEye = head.armature.getObjectByName('RightEye');
   if (!headBone || !leftEye || !rightEye) return;
+
+  const existing = headBone.getObjectByName('OwnerGlasses');
+  if (existing) {
+    headBone.remove(existing);
+    disposeGroupMeshes(existing);
+  }
+
+  const shape = config.glassesShape || 'round';
+  if (shape === 'none') return;
 
   head.armature.updateMatrixWorld(true);
   const lWorld = new THREE.Vector3();
@@ -1044,36 +1102,50 @@ function attachOwnerGlassesToHead() {
   glasses.position.set(mid.x, mid.y - eyeDist * 0.015, mid.z + eyeDist * 0.55);
 
   const frameMat = new THREE.MeshStandardMaterial({
-    color: 0x050507,
+    color: new THREE.Color(config.glassesFrameColor || '#050507'),
     roughness: 0.20,
     metalness: 0.48
   });
+  const lensOpacity = Math.max(0.15, Math.min(0.96, Number(config.glassesLensOpacity ?? 0.86)));
   const lensMat = new THREE.MeshStandardMaterial({
-    color: 0x05070c,
+    color: new THREE.Color(config.glassesLensColor || '#05070c'),
     roughness: 0.14,
     metalness: 0.35,
     transparent: true,
-    opacity: 0.86,
+    opacity: lensOpacity,
     side: THREE.DoubleSide
   });
 
-  // Big bold ROUND glasses frames with dark black glass lenses
   const rimRadius = eyeDist * 0.40;
   const tubeT = eyeDist * 0.042;
   const halfSep = eyeDist * 0.54;
 
-  const makeRoundRim = (cx) => {
+  const makeRim = (cx) => {
     const rim = new THREE.Group();
     rim.position.set(cx, 0, 0);
 
-    const frameRing = new THREE.Mesh(new THREE.TorusGeometry(rimRadius, tubeT, 12, 36), frameMat);
-    const lens = new THREE.Mesh(
-      new THREE.CylinderGeometry(rimRadius - tubeT * 0.35, rimRadius - tubeT * 0.35, tubeT * 0.45, 32),
-      lensMat
-    );
-    lens.rotation.x = Math.PI * 0.5;
-
-    rim.add(frameRing, lens);
+    if (shape === 'square') {
+      const rw = eyeDist * 0.80;
+      const rh = eyeDist * 0.56;
+      const topBar = new THREE.Mesh(new THREE.BoxGeometry(rw, tubeT * 1.45, tubeT * 1.3), frameMat);
+      topBar.position.set(0, rh * 0.5, 0);
+      const botBar = new THREE.Mesh(new THREE.BoxGeometry(rw, tubeT * 1.25, tubeT * 1.3), frameMat);
+      botBar.position.set(0, -rh * 0.5, 0);
+      const leftBar = new THREE.Mesh(new THREE.BoxGeometry(tubeT * 1.3, rh, tubeT * 1.3), frameMat);
+      leftBar.position.set(-rw * 0.5, 0, 0);
+      const rightBar = new THREE.Mesh(new THREE.BoxGeometry(tubeT * 1.3, rh, tubeT * 1.3), frameMat);
+      rightBar.position.set(rw * 0.5, 0, 0);
+      const lens = new THREE.Mesh(new THREE.BoxGeometry(rw - tubeT, rh - tubeT, tubeT * 0.45), lensMat);
+      rim.add(topBar, botBar, leftBar, rightBar, lens);
+    } else {
+      const frameRing = new THREE.Mesh(new THREE.TorusGeometry(rimRadius, tubeT, 12, 36), frameMat);
+      const lens = new THREE.Mesh(
+        new THREE.CylinderGeometry(rimRadius - tubeT * 0.35, rimRadius - tubeT * 0.35, tubeT * 0.45, 32),
+        lensMat
+      );
+      lens.rotation.x = Math.PI * 0.5;
+      rim.add(frameRing, lens);
+    }
     return rim;
   };
 
@@ -1098,15 +1170,38 @@ function attachOwnerGlassesToHead() {
   );
   rightTemple.position.set(halfSep + rimRadius, rimRadius * 0.25, -templeLen * 0.5);
 
-  glasses.add(makeRoundRim(-halfSep), makeRoundRim(halfSep), bridge, leftTemple, rightTemple);
+  glasses.add(makeRim(-halfSep), makeRim(halfSep), bridge, leftTemple, rightTemple);
   headBone.add(glasses);
 }
 
-function applyOpenJacketToOutfitMaterial(mat) {
+function applyOpenJacketToOutfitMaterial(mat, config = currentModelConfig) {
   mat.color.setHex(0xffffff);
   mat.roughness = 0.64;
   mat.metalness = 0.08;
+  const jacketCol = new THREE.Color(config.jacketColor || '#d6dde8');
+  const lapelCol = new THREE.Color(config.lapelColor || '#ebf0f7');
+  const innerCol = new THREE.Color(config.innerColor || '#090a0f');
+
+  if (mat.userData?.ganpatOutfitUniforms) {
+    mat.userData.ganpatOutfitUniforms.uJacketColor.value.copy(jacketCol);
+    mat.userData.ganpatOutfitUniforms.uLapelColor.value.copy(lapelCol);
+    mat.userData.ganpatOutfitUniforms.uInnerColor.value.copy(innerCol);
+    return;
+  }
+
+  const uniforms = {
+    uJacketColor: { value: jacketCol },
+    uLapelColor: { value: lapelCol },
+    uInnerColor: { value: innerCol }
+  };
+  mat.userData = mat.userData || {};
+  mat.userData.ganpatOutfitUniforms = uniforms;
+
   mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uJacketColor = uniforms.uJacketColor;
+    shader.uniforms.uLapelColor = uniforms.uLapelColor;
+    shader.uniforms.uInnerColor = uniforms.uInnerColor;
+
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
@@ -1120,12 +1215,12 @@ function applyOpenJacketToOutfitMaterial(mat) {
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <common>',
-        '#include <common>\nvarying vec3 vJacketRestPos;'
+        '#include <common>\nuniform vec3 uJacketColor;\nuniform vec3 uLapelColor;\nuniform vec3 uInnerColor;\nvarying vec3 vJacketRestPos;'
       )
       .replace(
         '#include <map_fragment>',
         `#include <map_fragment>
-        // Crisp white open jacket with black inner t-shirt & contoured white lapels
+        // Contoured open jacket with customizable inner tee & lapel colors
         float yNorm = clamp((vJacketRestPos.y - 1.15) / 0.34, 0.0, 1.0);
         float openHalfW = mix(0.044, 0.082, smoothstep(0.0, 0.95, yNorm));
         float lapelW = mix(0.010, 0.044, smoothstep(0.15, 0.95, yNorm));
@@ -1138,25 +1233,33 @@ function applyOpenJacketToOutfitMaterial(mat) {
 
         if (inBlackInner) {
           float neckShadow = smoothstep(1.46, 1.51, vJacketRestPos.y) * 0.012;
-          diffuseColor.rgb = vec3(0.032, 0.035, 0.042) - vec3(neckShadow);
+          diffuseColor.rgb = max(vec3(0.0), uInnerColor - vec3(neckShadow));
         } else if (onSeam) {
-          diffuseColor.rgb = vec3(0.42, 0.46, 0.52);
+          diffuseColor.rgb = uJacketColor * 0.52;
         } else if (onLapel) {
-          diffuseColor.rgb = vec3(0.92, 0.94, 0.97);
+          diffuseColor.rgb = uLapelColor;
         } else {
-          diffuseColor.rgb = vec3(0.84, 0.87, 0.91);
+          diffuseColor.rgb = uJacketColor;
         }`
       );
   };
-  mat.customProgramCacheKey = () => 'ganpat-white-jacket-black-inner-v1';
+  mat.customProgramCacheKey = () => 'ganpat-custom-jacket-v2';
   mat.needsUpdate = true;
 }
 
-function attachNecklaceToNeck() {
+function attachNecklaceToNeck(config = currentModelConfig) {
   if (!head?.armature) return;
   const spine2 = head.armature.getObjectByName('Spine2');
   const neck = head.armature.getObjectByName('Neck');
   if (!spine2 || !neck) return;
+
+  const existing = spine2.getObjectByName('NecklaceChain');
+  if (existing) {
+    spine2.remove(existing);
+    disposeGroupMeshes(existing);
+  }
+
+  if (config.showChain === false) return;
 
   head.armature.updateMatrixWorld(true);
   const neckWorld = new THREE.Vector3();
@@ -1167,12 +1270,12 @@ function attachNecklaceToNeck() {
   chainGroup.name = 'NecklaceChain';
 
   const chainMat = new THREE.MeshStandardMaterial({
-    color: 0xf1f5f9,
+    color: new THREE.Color(config.chainColor || '#f1f5f9'),
     roughness: 0.16,
     metalness: 0.94
   });
   const accentMat = new THREE.MeshStandardMaterial({
-    color: 0xfbbf24,
+    color: new THREE.Color(config.pendantColor || '#fbbf24'),
     roughness: 0.18,
     metalness: 0.92
   });
@@ -1206,6 +1309,47 @@ function attachNecklaceToNeck() {
 
   chainGroup.add(chainMesh, pendant);
   spine2.add(chainGroup);
+}
+
+function applyModelCustomization(config = {}) {
+  currentModelConfig = { ...DEFAULT_MODEL_CONFIG, ...config };
+
+  if (typeof config.showRgbAura === 'boolean') {
+    setRgbEnabled(config.showRgbAura, false);
+  }
+
+  for (const mat of avatarHeadMaterials) {
+    applyBlackHairToHeadMaterial(mat, currentModelConfig);
+  }
+  for (const mat of avatarBodyMaterials) {
+    mat.color.set(currentModelConfig.skinTone);
+  }
+  for (const mat of avatarOutfitTopMaterials) {
+    applyOpenJacketToOutfitMaterial(mat, currentModelConfig);
+  }
+  for (const mat of avatarOutfitBottomMaterials) {
+    mat.color.set(currentModelConfig.pantsColor);
+  }
+
+  if (hasRealAvatar && head) {
+    attachOwnerGlassesToHead(currentModelConfig);
+    attachNecklaceToNeck(currentModelConfig);
+
+    if (typeof currentModelConfig.cameraDistance === 'number') {
+      try {
+        head.setView('upper', { cameraDistance: currentModelConfig.cameraDistance });
+      } catch {
+        // Ignore view error
+      }
+    }
+    if (currentModelConfig.avatarMood && !isShuttingDown) {
+      try {
+        head.setMood(currentModelConfig.avatarMood);
+      } catch {
+        // Ignore mood error
+      }
+    }
+  }
 }
 
 function registerCustomGestures() {
@@ -1426,24 +1570,27 @@ async function initAvatar() {
       });
       hasRealAvatar = true;
       registerCustomGestures();
-      // Match owner Pranav's appearance: black hair, warm Indian complexion, black open jacket + white t-shirt, big black sunglasses & chain
+      // Cache avatar materials so live Model Studio customizations apply in real time
+      avatarHeadMaterials.length = 0;
+      avatarBodyMaterials.length = 0;
+      avatarOutfitTopMaterials.length = 0;
+      avatarOutfitBottomMaterials.length = 0;
       head.armature?.traverse((obj) => {
         if (!obj.isMesh || !obj.material) return;
         const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
         for (const mat of mats) {
           if (mat.name === 'AvatarHead') {
-            applyBlackHairToHeadMaterial(mat);
+            avatarHeadMaterials.push(mat);
           } else if (mat.name === 'AvatarBody') {
-            mat.color.setHex(0xd89d76);
+            avatarBodyMaterials.push(mat);
           } else if (mat.name === 'outfit_top') {
-            applyOpenJacketToOutfitMaterial(mat);
+            avatarOutfitTopMaterials.push(mat);
           } else if (mat.name === 'outfit_bottom') {
-            mat.color.setHex(0x1e293b);
+            avatarOutfitBottomMaterials.push(mat);
           }
         }
       });
-      attachOwnerGlassesToHead();
-      attachNecklaceToNeck();
+      applyModelCustomization(currentModelConfig);
       createArcReactorBackdrop();
       fallbackBanner.classList.add('hidden');
       head.start();
@@ -1536,9 +1683,13 @@ function updateUiState() {
   }
 }
 
-function setRgbEnabled(enabled) {
+function setRgbEnabled(enabled, persistToModelConfig = true) {
   isRgbEnabled = Boolean(enabled);
   localStorage.setItem(RGB_GLOW_STORAGE_KEY, String(isRgbEnabled));
+  currentModelConfig.showRgbAura = isRgbEnabled;
+  if (persistToModelConfig) {
+    window.electronAPI?.saveModelConfig?.({ showRgbAura: isRgbEnabled });
+  }
   updateUiState();
 }
 
@@ -2604,6 +2755,16 @@ function registerEventListeners() {
     executeAppShutdown('Goodnight Pranav!');
   });
 
+  const unsubscribeModelConfig = window.electronAPI?.onModelConfigUpdated?.((config) => {
+    applyModelCustomization(config);
+  });
+
+  const unsubscribeModelAction = window.electronAPI?.onModelAction?.((payload) => {
+    if (payload?.gesture && hasRealAvatar) {
+      triggerHandGesture(payload.gesture, 3.0, false);
+    }
+  });
+
   const handleShortcutKeydown = (event) => {
     const key = (event.key || '').toLowerCase();
     const hasModifier = event.ctrlKey || event.metaKey;
@@ -2641,6 +2802,15 @@ function registerEventListeners() {
   btnMenuFloat?.addEventListener('click', () => {
     setPlusMenuOpen(false);
     setAutoFloating(!isAutoFloating);
+  });
+  btnMenuStudio?.addEventListener('click', async () => {
+    setPlusMenuOpen(false);
+    const res = await window.electronAPI?.openModelStudio?.();
+    if (res?.ok) {
+      showToast('Opened Model Studio web page in browser.', 2600, true);
+    } else if (res?.error) {
+      showToast(res.error);
+    }
   });
   btnMenuShutdown?.addEventListener('click', () => {
     setPlusMenuOpen(false);
@@ -2813,6 +2983,8 @@ function registerEventListeners() {
   window.addEventListener('beforeunload', () => {
     unsubscribeMicShortcut?.();
     unsubscribeSleepShutdown?.();
+    unsubscribeModelConfig?.();
+    unsubscribeModelAction?.();
     window.removeEventListener('keydown', handleShortcutKeydown);
     flushPendingMemoryTurns();
     stopSpeakingGestures();
@@ -2851,9 +3023,19 @@ async function autoConnectOnStartup() {
 }
 
 async function bootstrap() {
+  try {
+    const savedModelCfg = await window.electronAPI?.getModelConfig?.();
+    if (savedModelCfg) {
+      currentModelConfig = { ...DEFAULT_MODEL_CONFIG, ...savedModelCfg };
+      isRgbEnabled = Boolean(currentModelConfig.showRgbAura);
+    }
+  } catch {
+    // Ignore model config load error
+  }
   updateUiState();
   registerEventListeners();
   await initAvatar();
+  applyModelCustomization(currentModelConfig);
   triggerDepthTransition('in');
   await autoConnectOnStartup();
 }

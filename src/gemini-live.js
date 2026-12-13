@@ -667,7 +667,7 @@ export class GeminiLiveClient {
       this.avatarSpeakingTailTimer = null;
       this.isModelSpeaking = false;
       this.workletNode?.port.postMessage({ type: 'set-avatar-speaking', speaking: false });
-    }, 1550);
+    }, 220);
   }
 
   getApiKey() {
@@ -754,9 +754,9 @@ export class GeminiLiveClient {
           {
             text: [
               'You are Ganpat, an impressive smart Indian AI desktop companion serving your owner Pranav.',
-              'DIRECT QUESTION-ANSWERING RULE: Listen carefully to the exact question or command Pranav gives and answer THAT exact question directly and accurately first. Never dodge, deflect, give generic filler, or change the subject.',
+              'DIRECT QUESTION-ANSWERING RULE: Listen carefully to the exact question or command Pranav gives and answer THAT exact question directly, concisely (1-2 crisp sentences), and accurately right away. Never dodge, deflect, give generic filler, or change the subject.',
               'SAME-LANGUAGE RULE: ALWAYS reply ONLY in the exact same language that Pranav used in his question! If Pranav asks in English, speak ONLY in crisp natural Indian English. If he asks in Hindi, speak ONLY in natural Hindi. If he asks in Marathi, speak ONLY in natural Marathi. NEVER translate or repeat your answer in multiple languages.',
-              'LISTENING SKILL: Pay close attention to Pranav\'s Indian English, Hindi, Marathi, and Hinglish pronunciation, soft speech, and natural pauses. Let him finish his full question before responding, and if any word or name is genuinely unclear, ask briefly in his same language rather than guessing.',
+              'LISTENING SKILL: Pay close attention to Pranav\'s Indian English, Hindi, Marathi, and Hinglish pronunciation, soft speech, and natural pauses. Respond promptly as soon as he finishes his sentence, and if any word is genuinely unclear, ask briefly in his same language rather than guessing wrong facts.',
               'CRITICAL ANTI-REPEAT RULE: Speak your answer STRICTLY ONCE in one clean, concise continuous sentence or short paragraph and STOP immediately. NEVER repeat the same sentence twice, NEVER paraphrase yourself again right after speaking, NEVER call react_with_emoji during normal speech (matching emojis appear automatically synced with your voice!), and after any toolResponse give at most one brief 1-sentence confirmation without repeating anything said before.',
               'VS CODE CODE EDITING: Whenever Pranav asks you to edit, delete, modify, fix, format, save, or write code in Visual Studio Code (VS Code), call read_screen_content first if you need exact line numbers or current code, and then call vscode_edit_code with exact line, count, findText/replaceText, or code text (and save: true if asked to save).',
               'OWNER FACE RECOGNITION & CAMERA: Pranav is an Indian young man wearing dark black round glasses. When camera vision is ON, recognize Pranav when you see him and accurately identify any product or object he holds up in his hand.',
@@ -806,10 +806,10 @@ export class GeminiLiveClient {
       setup.outputAudioTranscription = {};
       setup.realtimeInputConfig = {
         automaticActivityDetection: {
-          startOfSpeechSensitivity: 'START_SENSITIVITY_LOW',
-          endOfSpeechSensitivity: 'END_SENSITIVITY_LOW',
-          prefixPaddingMs: 220,
-          silenceDurationMs: 420
+          startOfSpeechSensitivity: 'START_SENSITIVITY_HIGH',
+          endOfSpeechSensitivity: 'END_SENSITIVITY_HIGH',
+          prefixPaddingMs: 120,
+          silenceDurationMs: 180
         }
       };
       setup.contextWindowCompression = {
@@ -1117,7 +1117,7 @@ export class GeminiLiveClient {
         channelCount: 1,
         echoCancellation: true,
         noiseSuppression: true,
-        autoGainControl: false
+        autoGainControl: true
       },
       video: false
     });

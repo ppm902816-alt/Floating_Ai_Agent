@@ -1,0 +1,838 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Ganpat 3D Model Studio</title>
+    <style>
+      :root {
+        --bg: #070b14;
+        --panel: rgba(15, 23, 42, 0.78);
+        --panel-border: rgba(148, 163, 184, 0.16);
+        --text: #f8fafc;
+        --muted: #94a3b8;
+        --accent: #38bdf8;
+        --accent-2: #818cf8;
+        --success: #34d399;
+        --danger: #f87171;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        margin: 0;
+        min-height: 100vh;
+        font-family: 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
+        color: var(--text);
+        background:
+          radial-gradient(circle at 12% 14%, rgba(56, 189, 248, 0.16), transparent 36%),
+          radial-gradient(circle at 86% 18%, rgba(129, 140, 248, 0.16), transparent 40%),
+          radial-gradient(circle at 50% 92%, rgba(34, 211, 238, 0.12), transparent 44%),
+          var(--bg);
+        padding: 28px 20px 48px;
+      }
+
+      .container {
+        max-width: 1040px;
+        margin: 0 auto;
+      }
+
+      .topbar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        padding: 18px 22px;
+        border-radius: 20px;
+        background: var(--panel);
+        border: 1px solid var(--panel-border);
+        backdrop-filter: blur(18px);
+        box-shadow: 0 18px 42px rgba(2, 6, 23, 0.55);
+        margin-bottom: 20px;
+      }
+
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+      }
+
+      .orb {
+        width: 40px;
+        height: 40px;
+        border-radius: 50%;
+        background: conic-gradient(from 0deg, #38bdf8, #818cf8, #ec4899, #22d3ee, #38bdf8);
+        box-shadow: 0 0 22px rgba(56, 189, 248, 0.45);
+        display: grid;
+        place-items: center;
+        flex-shrink: 0;
+      }
+
+      .orb-inner {
+        width: 28px;
+        height: 28px;
+        border-radius: 50%;
+        background: #0b1120;
+        display: grid;
+        place-items: center;
+        font-size: 15px;
+      }
+
+      h1 {
+        margin: 0;
+        font-size: 20px;
+        font-weight: 700;
+        letter-spacing: 0.01em;
+      }
+
+      .subtitle {
+        margin: 3px 0 0;
+        font-size: 13px;
+        color: var(--muted);
+      }
+
+      .status-group {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        flex-wrap: wrap;
+      }
+
+      .sync-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        padding: 7px 12px;
+        border-radius: 999px;
+        background: rgba(15, 23, 42, 0.85);
+        border: 1px solid var(--panel-border);
+        font-size: 12px;
+        color: var(--muted);
+      }
+
+      .sync-dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: var(--muted);
+      }
+
+      .sync-pill.live .sync-dot {
+        background: var(--success);
+        box-shadow: 0 0 10px rgba(52, 211, 153, 0.8);
+      }
+
+      .sync-pill.live {
+        color: #d1fae5;
+        border-color: rgba(52, 211, 153, 0.35);
+      }
+
+      .btn {
+        border: 1px solid var(--panel-border);
+        background: rgba(30, 41, 59, 0.8);
+        color: var(--text);
+        border-radius: 12px;
+        padding: 9px 14px;
+        font-size: 13px;
+        font-weight: 600;
+        cursor: pointer;
+        transition: transform 0.14s ease, border-color 0.14s ease, background 0.14s ease;
+      }
+
+      .btn:hover {
+        transform: translateY(-1px);
+        border-color: rgba(56, 189, 248, 0.55);
+        background: rgba(30, 41, 59, 1);
+      }
+
+      .btn.primary {
+        background: linear-gradient(135deg, #0ea5e9, #6366f1);
+        border-color: transparent;
+        box-shadow: 0 8px 20px rgba(14, 165, 233, 0.28);
+      }
+
+      .btn.danger {
+        color: #fecaca;
+        border-color: rgba(248, 113, 113, 0.3);
+      }
+
+      .presets-bar {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        flex-wrap: wrap;
+        margin-bottom: 20px;
+      }
+
+      .presets-label {
+        font-size: 12px;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+        color: var(--muted);
+        margin-right: 4px;
+      }
+
+      .preset-chip {
+        border: 1px solid var(--panel-border);
+        background: rgba(15, 23, 42, 0.72);
+        color: #e2e8f0;
+        padding: 7px 13px;
+        border-radius: 999px;
+        font-size: 12.5px;
+        cursor: pointer;
+        transition: all 0.15s ease;
+      }
+
+      .preset-chip:hover,
+      .preset-chip.active {
+        background: rgba(56, 189, 248, 0.18);
+        border-color: rgba(56, 189, 248, 0.65);
+        color: #fff;
+      }
+
+      .grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+        gap: 18px;
+      }
+
+      .card {
+        background: var(--panel);
+        border: 1px solid var(--panel-border);
+        border-radius: 20px;
+        padding: 20px;
+        backdrop-filter: blur(18px);
+        box-shadow: 0 14px 36px rgba(2, 6, 23, 0.42);
+      }
+
+      .card h2 {
+        margin: 0 0 16px;
+        font-size: 15px;
+        font-weight: 700;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        color: #e0f2fe;
+      }
+
+      .field {
+        margin-bottom: 14px;
+      }
+
+      .field:last-child {
+        margin-bottom: 0;
+      }
+
+      .field-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        margin-bottom: 6px;
+      }
+
+      label {
+        font-size: 13px;
+        color: #cbd5e1;
+      }
+
+      .val-badge {
+        font-size: 12px;
+        color: var(--accent);
+        font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      }
+
+      .segmented {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 8px;
+      }
+
+      .seg-btn {
+        border: 1px solid var(--panel-border);
+        background: rgba(15, 23, 42, 0.72);
+        color: var(--muted);
+        border-radius: 10px;
+        padding: 8px 10px;
+        font-size: 12.5px;
+        font-weight: 600;
+        cursor: pointer;
+        transition: all 0.14s ease;
+      }
+
+      .seg-btn.active {
+        background: rgba(56, 189, 248, 0.2);
+        border-color: var(--accent);
+        color: #fff;
+      }
+
+      .color-grid {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 12px;
+      }
+
+      .color-box {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 9px 11px;
+        border-radius: 12px;
+        background: rgba(15, 23, 42, 0.7);
+        border: 1px solid var(--panel-border);
+      }
+
+      .color-box span {
+        font-size: 12.5px;
+        color: #cbd5e1;
+      }
+
+      input[type='color'] {
+        width: 32px;
+        height: 26px;
+        border: none;
+        background: transparent;
+        padding: 0;
+        cursor: pointer;
+      }
+
+      input[type='range'] {
+        width: 100%;
+        accent-color: #38bdf8;
+        cursor: pointer;
+      }
+
+      select {
+        width: 100%;
+        padding: 9px 12px;
+        border-radius: 10px;
+        background: rgba(15, 23, 42, 0.9);
+        border: 1px solid var(--panel-border);
+        color: var(--text);
+        font-size: 13px;
+        outline: none;
+      }
+
+      .switch-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 10px 12px;
+        border-radius: 12px;
+        background: rgba(15, 23, 42, 0.7);
+        border: 1px solid var(--panel-border);
+        margin-bottom: 12px;
+      }
+
+      .switch-row input[type='checkbox'] {
+        width: 18px;
+        height: 18px;
+        accent-color: #38bdf8;
+        cursor: pointer;
+      }
+
+      .gesture-grid {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 8px;
+      }
+
+      .gesture-btn {
+        border: 1px solid var(--panel-border);
+        background: rgba(15, 23, 42, 0.72);
+        color: #e2e8f0;
+        border-radius: 12px;
+        padding: 10px 8px;
+        font-size: 12.5px;
+        cursor: pointer;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 4px;
+        transition: all 0.14s ease;
+      }
+
+      .gesture-btn:hover {
+        border-color: var(--accent);
+        background: rgba(56, 189, 248, 0.15);
+        transform: translateY(-1px);
+      }
+
+      .gesture-btn .em {
+        font-size: 19px;
+      }
+
+      .toast {
+        position: fixed;
+        bottom: 20px;
+        right: 20px;
+        padding: 10px 16px;
+        border-radius: 12px;
+        background: rgba(15, 23, 42, 0.95);
+        border: 1px solid rgba(56, 189, 248, 0.45);
+        color: #e0f2fe;
+        font-size: 13px;
+        box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+        opacity: 0;
+        pointer-events: none;
+        transform: translateY(10px);
+        transition: all 0.2s ease;
+      }
+
+      .toast.show {
+        opacity: 1;
+        transform: translateY(0);
+      }
+    </style>
+  </head>
+  <body>
+    <div class="container">
+      <header class="topbar">
+        <div class="brand">
+          <div class="orb"><div class="orb-inner">🕶️</div></div>
+          <div>
+            <h1>Ganpat 3D Model Studio</h1>
+            <p class="subtitle">Customize glasses, jacket, inner tee, chain, RGB aura, mood & camera live</p>
+          </div>
+        </div>
+        <div class="status-group">
+          <div id="sync-pill" class="sync-pill">
+            <span class="sync-dot"></span>
+            <span id="sync-label">Connecting...</span>
+          </div>
+          <button id="btn-reset" class="btn danger" type="button">Reset Default</button>
+          <button id="btn-apply" class="btn primary" type="button">Apply Now</button>
+        </div>
+      </header>
+
+      <div class="presets-bar">
+        <span class="presets-label">Presets:</span>
+        <button class="preset-chip" type="button" data-preset="signature">🕶️ Ganpat Signature</button>
+        <button class="preset-chip" type="button" data-preset="dark">🖤 All Black Agent</button>
+        <button class="preset-chip" type="button" data-preset="cyber">⚡ Cyber Neon</button>
+        <button class="preset-chip" type="button" data-preset="royal">👑 Royal Gold</button>
+        <button class="preset-chip" type="button" data-preset="minimal">🌿 Clean Casual</button>
+      </div>
+
+      <div class="grid">
+        <!-- Eyewear Card -->
+        <section class="card">
+          <h2>🕶️ Glasses &amp; Lenses</h2>
+          <div class="field">
+            <div class="field-row"><label>Frame Shape</label></div>
+            <div class="segmented" id="glasses-shape-group">
+              <button class="seg-btn" type="button" data-shape="round">Round</button>
+              <button class="seg-btn" type="button" data-shape="square">Square</button>
+              <button class="seg-btn" type="button" data-shape="none">None</button>
+            </div>
+          </div>
+
+          <div class="field color-grid">
+            <div class="color-box">
+              <span>Frame</span>
+              <input id="glassesFrameColor" type="color" value="#050507" />
+            </div>
+            <div class="color-box">
+              <span>Lens Tint</span>
+              <input id="glassesLensColor" type="color" value="#05070c" />
+            </div>
+          </div>
+
+          <div class="field">
+            <div class="field-row">
+              <label for="glassesLensOpacity">Lens Darkness</label>
+              <span id="val-opacity" class="val-badge">86%</span>
+            </div>
+            <input id="glassesLensOpacity" type="range" min="0.15" max="0.96" step="0.01" value="0.86" />
+          </div>
+        </section>
+
+        <!-- Outfit Card -->
+        <section class="card">
+          <h2>🧥 Outfit &amp; Colors</h2>
+          <div class="field color-grid">
+            <div class="color-box">
+              <span>Jacket</span>
+              <input id="jacketColor" type="color" value="#d6dde8" />
+            </div>
+            <div class="color-box">
+              <span>Lapels</span>
+              <input id="lapelColor" type="color" value="#ebf0f7" />
+            </div>
+            <div class="color-box">
+              <span>Inner Tee</span>
+              <input id="innerColor" type="color" value="#090a0f" />
+            </div>
+            <div class="color-box">
+              <span>Trousers</span>
+              <input id="pantsColor" type="color" value="#1e293b" />
+            </div>
+          </div>
+          <div class="field">
+            <div class="field-row">
+              <label for="skinTone">Skin Complexion</label>
+            </div>
+            <div class="color-box">
+              <span>Skin Tone</span>
+              <input id="skinTone" type="color" value="#d89d76" />
+            </div>
+          </div>
+          <div class="field">
+            <div class="field-row">
+              <label for="hairDarkness">Hair Darkness</label>
+              <span id="val-hair" class="val-badge">86%</span>
+            </div>
+            <input id="hairDarkness" type="range" min="0" max="0.95" step="0.01" value="0.86" />
+          </div>
+        </section>
+
+        <!-- Chain & Lighting Card -->
+        <section class="card">
+          <h2>⛓️ Neck Chain &amp; Aura</h2>
+          <div class="switch-row">
+            <label for="showChain">Show Neck Chain</label>
+            <input id="showChain" type="checkbox" checked />
+          </div>
+
+          <div class="field color-grid">
+            <div class="color-box">
+              <span>Chain</span>
+              <input id="chainColor" type="color" value="#f1f5f9" />
+            </div>
+            <div class="color-box">
+              <span>Pendant</span>
+              <input id="pendantColor" type="color" value="#fbbf24" />
+            </div>
+          </div>
+
+          <div class="switch-row">
+            <label for="showRgbAura">RGB Ring Aura</label>
+            <input id="showRgbAura" type="checkbox" checked />
+          </div>
+
+          <div class="field">
+            <div class="field-row">
+              <label for="cameraDistance">Camera Zoom Distance</label>
+              <span id="val-zoom" class="val-badge">0.56</span>
+            </div>
+            <input id="cameraDistance" type="range" min="0.40" max="0.78" step="0.01" value="0.56" />
+          </div>
+        </section>
+
+        <!-- Mood & Live Gestures Card -->
+        <section class="card">
+          <h2>🎭 Mood &amp; Live Gestures</h2>
+          <div class="field">
+            <div class="field-row"><label for="avatarMood">Base Facial Mood</label></div>
+            <select id="avatarMood">
+              <option value="happy">Happy / Friendly</option>
+              <option value="neutral">Neutral / Calm</option>
+              <option value="angry">Focused / Frustrated</option>
+              <option value="sleepy">Sleepy</option>
+              <option value="hungry">Hungry</option>
+            </select>
+          </div>
+
+          <div class="field">
+            <div class="field-row"><label>Test 3D Gestures on Avatar</label></div>
+            <div class="gesture-grid">
+              <button class="gesture-btn" type="button" data-gesture="namaste"><span class="em">🙏</span>Namaste</button>
+              <button class="gesture-btn" type="button" data-gesture="handup"><span class="em">👋</span>Wave</button>
+              <button class="gesture-btn" type="button" data-gesture="thumbup"><span class="em">👍</span>Thumbs Up</button>
+              <button class="gesture-btn" type="button" data-gesture="frustrated"><span class="em">😤</span>Frustrated</button>
+              <button class="gesture-btn" type="button" data-gesture="sleepy"><span class="em">😴</span>Sleepy</button>
+              <button class="gesture-btn" type="button" data-gesture="hungry"><span class="em">🍔</span>Hungry</button>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+
+    <div id="toast" class="toast">Saved!</div>
+
+    <script>
+      const DEFAULT_CONFIG = {
+        glassesShape: 'round',
+        glassesFrameColor: '#050507',
+        glassesLensColor: '#05070c',
+        glassesLensOpacity: 0.86,
+        jacketColor: '#d6dde8',
+        lapelColor: '#ebf0f7',
+        innerColor: '#090a0f',
+        pantsColor: '#1e293b',
+        skinTone: '#d89d76',
+        hairDarkness: 0.86,
+        showChain: true,
+        chainColor: '#f1f5f9',
+        pendantColor: '#fbbf24',
+        showRgbAura: true,
+        cameraDistance: 0.56,
+        avatarMood: 'happy'
+      };
+
+      const PRESETS = {
+        signature: { ...DEFAULT_CONFIG },
+        dark: {
+          ...DEFAULT_CONFIG,
+          glassesShape: 'round',
+          jacketColor: '#111827',
+          lapelColor: '#1f2937',
+          innerColor: '#f8fafc',
+          chainColor: '#e2e8f0',
+          pendantColor: '#38bdf8'
+        },
+        cyber: {
+          ...DEFAULT_CONFIG,
+          glassesShape: 'square',
+          glassesFrameColor: '#0ea5e9',
+          glassesLensColor: '#082f49',
+          glassesLensOpacity: 0.78,
+          jacketColor: '#0f172a',
+          lapelColor: '#22d3ee',
+          innerColor: '#020617',
+          chainColor: '#38bdf8',
+          pendantColor: '#a855f7',
+          showRgbAura: true
+        },
+        royal: {
+          ...DEFAULT_CONFIG,
+          glassesShape: 'round',
+          glassesFrameColor: '#eab308',
+          glassesLensColor: '#1c1917',
+          jacketColor: '#1e1b4b',
+          lapelColor: '#fbbf24',
+          innerColor: '#09090b',
+          chainColor: '#fbbf24',
+          pendantColor: '#fef08a'
+        },
+        minimal: {
+          ...DEFAULT_CONFIG,
+          glassesShape: 'none',
+          jacketColor: '#f1f5f9',
+          lapelColor: '#ffffff',
+          innerColor: '#334155',
+          showChain: false,
+          showRgbAura: false
+        }
+      };
+
+      let currentConfig = { ...DEFAULT_CONFIG };
+      let syncTimer = null;
+      let toastTimer = null;
+
+      const syncPill = document.getElementById('sync-pill');
+      const syncLabel = document.getElementById('sync-label');
+      const toastEl = document.getElementById('toast');
+
+      function showToast(msg) {
+        toastEl.textContent = msg;
+        toastEl.classList.add('show');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => toastEl.classList.remove('show'), 1800);
+      }
+
+      function setConnectedState(live, label) {
+        syncPill.classList.toggle('live', live);
+        syncLabel.textContent = label;
+      }
+
+      function renderForm(cfg) {
+        currentConfig = { ...DEFAULT_CONFIG, ...cfg };
+        document.querySelectorAll('#glasses-shape-group .seg-btn').forEach((btn) => {
+          btn.classList.toggle('active', btn.dataset.shape === currentConfig.glassesShape);
+        });
+
+        [
+          'glassesFrameColor',
+          'glassesLensColor',
+          'jacketColor',
+          'lapelColor',
+          'innerColor',
+          'pantsColor',
+          'skinTone',
+          'chainColor',
+          'pendantColor',
+          'avatarMood'
+        ].forEach((id) => {
+          const el = document.getElementById(id);
+          if (el) el.value = currentConfig[id];
+        });
+
+        document.getElementById('glassesLensOpacity').value = currentConfig.glassesLensOpacity;
+        document.getElementById('val-opacity').textContent = `${Math.round(currentConfig.glassesLensOpacity * 100)}%`;
+
+        document.getElementById('hairDarkness').value = currentConfig.hairDarkness;
+        document.getElementById('val-hair').textContent = `${Math.round(currentConfig.hairDarkness * 100)}%`;
+
+        document.getElementById('cameraDistance').value = currentConfig.cameraDistance;
+        document.getElementById('val-zoom').textContent = Number(currentConfig.cameraDistance).toFixed(2);
+
+        document.getElementById('showChain').checked = Boolean(currentConfig.showChain);
+        document.getElementById('showRgbAura').checked = Boolean(currentConfig.showRgbAura);
+      }
+
+      function readForm() {
+        const activeShape = document.querySelector('#glasses-shape-group .seg-btn.active')?.dataset.shape || 'round';
+        return {
+          glassesShape: activeShape,
+          glassesFrameColor: document.getElementById('glassesFrameColor').value,
+          glassesLensColor: document.getElementById('glassesLensColor').value,
+          glassesLensOpacity: Number(document.getElementById('glassesLensOpacity').value),
+          jacketColor: document.getElementById('jacketColor').value,
+          lapelColor: document.getElementById('lapelColor').value,
+          innerColor: document.getElementById('innerColor').value,
+          pantsColor: document.getElementById('pantsColor').value,
+          skinTone: document.getElementById('skinTone').value,
+          hairDarkness: Number(document.getElementById('hairDarkness').value),
+          showChain: document.getElementById('showChain').checked,
+          chainColor: document.getElementById('chainColor').value,
+          pendantColor: document.getElementById('pendantColor').value,
+          showRgbAura: document.getElementById('showRgbAura').checked,
+          cameraDistance: Number(document.getElementById('cameraDistance').value),
+          avatarMood: document.getElementById('avatarMood').value
+        };
+      }
+
+      async function pushConfig(immediate = false) {
+        const cfg = readForm();
+        currentConfig = cfg;
+        localStorage.setItem('ganpat_model_studio_v1', JSON.stringify(cfg));
+
+        clearTimeout(syncTimer);
+        const send = async () => {
+          try {
+            const res = await fetch('/api/model-config', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(cfg)
+            });
+            const data = await res.json();
+            if (res.ok && data?.ok) {
+              setConnectedState(true, 'Synced with Ganpat');
+              if (immediate) showToast('Applied to Ganpat 3D model!');
+            } else {
+              setConnectedState(false, 'Saved locally');
+            }
+          } catch {
+            setConnectedState(false, 'Open Ganpat app to sync live');
+          }
+        };
+
+        if (immediate) {
+          await send();
+        } else {
+          syncTimer = setTimeout(send, 80);
+        }
+      }
+
+      async function loadConfig() {
+        try {
+          const res = await fetch('/api/model-config');
+          if (res.ok) {
+            const data = await res.json();
+            if (data?.config) {
+              renderForm(data.config);
+              setConnectedState(true, 'Synced with Ganpat');
+              return;
+            }
+          }
+        } catch {
+          // Fallback to localStorage
+        }
+        try {
+          const cached = JSON.parse(localStorage.getItem('ganpat_model_studio_v1') || 'null');
+          if (cached) {
+            renderForm(cached);
+          } else {
+            renderForm(DEFAULT_CONFIG);
+          }
+        } catch {
+          renderForm(DEFAULT_CONFIG);
+        }
+        setConnectedState(false, 'Local preview');
+      }
+
+      document.querySelectorAll('#glasses-shape-group .seg-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          document.querySelectorAll('#glasses-shape-group .seg-btn').forEach((b) => b.classList.remove('active'));
+          btn.classList.add('active');
+          pushConfig(true);
+        });
+      });
+
+      [
+        'glassesFrameColor',
+        'glassesLensColor',
+        'glassesLensOpacity',
+        'jacketColor',
+        'lapelColor',
+        'innerColor',
+        'pantsColor',
+        'skinTone',
+        'hairDarkness',
+        'showChain',
+        'chainColor',
+        'pendantColor',
+        'showRgbAura',
+        'cameraDistance',
+        'avatarMood'
+      ].forEach((id) => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        el.addEventListener('input', () => {
+          if (id === 'glassesLensOpacity') {
+            document.getElementById('val-opacity').textContent = `${Math.round(Number(el.value) * 100)}%`;
+          } else if (id === 'hairDarkness') {
+            document.getElementById('val-hair').textContent = `${Math.round(Number(el.value) * 100)}%`;
+          } else if (id === 'cameraDistance') {
+            document.getElementById('val-zoom').textContent = Number(el.value).toFixed(2);
+          }
+          pushConfig(false);
+        });
+        el.addEventListener('change', () => pushConfig(true));
+      });
+
+      document.querySelectorAll('.preset-chip').forEach((chip) => {
+        chip.addEventListener('click', () => {
+          const preset = PRESETS[chip.dataset.preset];
+          if (!preset) return;
+          document.querySelectorAll('.preset-chip').forEach((c) => c.classList.remove('active'));
+          chip.classList.add('active');
+          renderForm(preset);
+          pushConfig(true);
+        });
+      });
+
+      document.querySelectorAll('.gesture-btn').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const gesture = btn.dataset.gesture;
+          try {
+            const res = await fetch('/api/model-action', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ gesture })
+            });
+            if (res.ok) {
+              showToast(`Triggered ${gesture} gesture!`);
+            }
+          } catch {
+            showToast('Start Ganpat app to trigger 3D gestures.');
+          }
+        });
+      });
+
+      document.getElementById('btn-apply').addEventListener('click', () => pushConfig(true));
+      document.getElementById('btn-reset').addEventListener('click', () => {
+        document.querySelectorAll('.preset-chip').forEach((c) => c.classList.remove('active'));
+        renderForm(DEFAULT_CONFIG);
+        pushConfig(true);
+      });
+
+      loadConfig();
+    </script>
+  </body>
+</html>
