@@ -51,8 +51,13 @@ async function main() {
   }
   fs.mkdirSync(ASSETS_DIR, { recursive: true });
 
-  console.log('[1/4] Generating ambient soundtrack WAV...');
+  console.log('[1/4] Generating ambient soundtrack + 7-chapter voiceover WAV...');
   execFileSync('python', [path.join(__dirname, 'make-demo-audio.py')], { stdio: 'inherit' });
+  execFileSync(
+    'powershell',
+    ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(__dirname, 'make-demo-voiceover.ps1')],
+    { stdio: 'inherit' }
+  );
 
   console.log('[2/4] Starting ffmpeg encoder ->', OUT_MP4);
   const ffmpeg = spawn(

@@ -10,7 +10,8 @@ Ganpat lives on your Windows desktop with click-through transparency, synchroniz
 
 <video src="assets/ganpat-demo.mp4" controls width="100%"></video>
 
-> If the embedded player does not render in your viewer, open or download **[`assets/ganpat-demo.mp4`](assets/ganpat-demo.mp4)** directly (`1280x720`, `24fps`, `45s`).
+> If the embedded player does not render in your viewer, open or download **[`assets/ganpat-demo.mp4`](assets/ganpat-demo.mp4)** directly (`1280x720`, `24fps`, `45s`, narrated voiceover).  
+> 📄 **Complete All-In-One PDF Guide:** Download **[`assets/Ganpat-Complete-Guide.pdf`](assets/Ganpat-Complete-Guide.pdf)** for setup, all 27 commands, Model Studio themes, and architecture in one document.
 
 ### What the Video Demonstrates
 
@@ -83,7 +84,8 @@ Save it at `public/avatar.glb`.
 
 ## Project Structure
 
-- `assets/ganpat-demo.mp4` — 45s HD GitHub showcase video generated via `node scripts/record-demo.cjs` (`demo-video.html`, `scripts/demo-video.js`, `scripts/demo-electron.cjs`, `scripts/make-demo-audio.py`).
+- `assets/ganpat-demo.mp4` — 45s HD narrated showcase video generated via `node scripts/record-demo.cjs` (`demo-video.html`, `scripts/demo-video.js`, `scripts/demo-electron.cjs`, `scripts/make-demo-audio.py`, `scripts/make-demo-voiceover.ps1`).
+- `assets/Ganpat-Complete-Guide.pdf` — 4-page all-in-one PDF documentation generated via `node scripts/make-guide-pdf.cjs`.
 - `main.js` — Electron main process: frameless transparent window, global `Ctrl+Shift+M` shortcut, silent `desktopCapturer` handler, local HTTP backend (`/api/edit-image`, `/api/generate-image`, `/api/model-studio`), sleeping close hook, and Windows/VS Code task runner.
 - `preload.js` — `contextBridge` exposing `electronAPI` safely with `contextIsolation: true`.
 - `index.html` & `src/style.css` — Transparent viewport, frosted glowing aurora chat bar, collapsible chat drawer, settings modal, and behind-avatar FX.
