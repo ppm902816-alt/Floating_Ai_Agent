@@ -518,13 +518,22 @@ const WINDOWS_TOOL_DECLARATIONS = [
  */
 const LIVE_MODEL_CACHE_KEY = 'ganpat_live_model_v1';
 
-async function resolveLiveModel(apiKey) {
-  const cached = (localStorage.getItem(LIVE_MODEL_CACHE_KEY) || '').trim();
-  const refreshInBackground = async () => {
+async function resolveLiveModel(apiKey, forceRefresh = false) {
+  const cached = !forceRefresh ? (localStorage.getItem(LIVE_MODEL_CACHE_KEY) || '').trim() : '';
+  const fetchLiveModels = async (strict = false) => {
     try {
-      const res = await fetch(`${GEMINI_MODELS_REST_ENDPOINT}?key=${encodeURIComponent(apiKey)}`);
+      const controller = new AbortController();
+      const tid = window.setTimeout(() => controller.abort(), 8000);
+      const res = await fetch(`${GEMINI_MODELS_REST_ENDPOINT}?key=${encodeURIComponent(apiKey)}`, {
+        signal: controller.signal
+      });
+      clearTimeout(tid);
       const data = await res.json();
-      if (!res.ok) return null;
+      if (!res.ok) {
+        const msg = data?.error?.message || `API key validation failed (HTTP ${res.status}).`;
+        if (strict) throw new Error(msg);
+        return null;
+      }
       const models = Array.isArray(data?.models) ? data.models : [];
       const bidiModels = models.filter(
         (m) =>
@@ -540,22 +549,19 @@ async function resolveLiveModel(apiKey) {
         bidiModels[0];
       localStorage.setItem(LIVE_MODEL_CACHE_KEY, preferred.name);
       return preferred.name;
-    } catch {
+    } catch (err) {
+      if (strict) throw err;
       return null;
     }
   };
 
   if (cached) {
-    refreshInBackground();
+    fetchLiveModels(false);
     return cached;
   }
 
-  try {
-    const resolved = await refreshInBackground();
-    return resolved || DEFAULT_LIVE_MODEL;
-  } catch {
-    return DEFAULT_LIVE_MODEL;
-  }
+  const resolved = await fetchLiveModels(true);
+  return resolved || DEFAULT_LIVE_MODEL;
 }
 
 /**
@@ -645,6 +651,7 @@ export class GeminiLiveClient {
     this.lastCompletedTurnText = '';
     this.lastCompletedTurnAt = 0;
     this.suppressTurnAudio = false;
+    this.pendingTextQueue = [];
   }
 
   hasDuplicateTurnSentence(fullText) {
@@ -724,10 +731,15 @@ export class GeminiLiveClient {
       throw new Error('Please enter a valid Gemini API key first.');
     }
 
-    if (this.ws || this.isConnecting) {
+    if (this.ws && this.ws.readyState === WebSocket.OPEN && this.setupComplete) {
+      return;
+    }
+    if (this.isConnecting) {
       return;
     }
 
+    this.closeWebSocket();
+    this.cleanupMedia();
     this.intentionalDisconnect = false;
     this.isReconnecting = false;
     this.resumptionHandle = null;
@@ -740,23 +752,41 @@ export class GeminiLiveClient {
     this.emitStatus('connecting', 'Starting capture & connecting...');
 
     try {
-      const modelName = await resolveLiveModel(trimmedKey);
+      let modelName = await resolveLiveModel(trimmedKey, Boolean(options.forceModelRefresh));
       this.resolvedModel = modelName;
 
-      await Promise.all([
-        this.startMicrophoneCapture(),
-        this.startScreenCapture()
-      ]);
+      await this.startMicrophoneCapture();
+      try {
+        await this.startScreenCapture();
+      } catch (screenErr) {
+        console.warn('[GeminiLive] Screen capture unavailable; continuing with mic & chat:', screenErr.message);
+      }
+
+      const connectWithTuningFallback = async (targetModel) => {
+        try {
+          await this.openWebSocket(trimmedKey, targetModel, true);
+        } catch (err) {
+          if (/thinkingConfig|realtimeInputConfig|contextWindowCompression|sessionResumption|outputAudioTranscription|inputAudioTranscription|Invalid JSON/i.test(err.message || '')) {
+            this.useLowLatencyTuning = false;
+            await this.openWebSocket(trimmedKey, targetModel, false);
+          } else {
+            throw err;
+          }
+        }
+      };
 
       try {
-        await this.openWebSocket(trimmedKey, modelName, true);
-      } catch (err) {
-        // Fallback if an older preview model rejects low-latency thinkingConfig/realtimeInputConfig
-        if (/thinkingConfig|realtimeInputConfig|contextWindowCompression|sessionResumption|outputAudioTranscription|inputAudioTranscription|Invalid JSON/i.test(err.message || '')) {
-          this.useLowLatencyTuning = false;
-          await this.openWebSocket(trimmedKey, modelName, false);
+        await connectWithTuningFallback(modelName);
+      } catch (firstErr) {
+        // Retry once with freshly fetched model list in case cached model expired or became unavailable
+        localStorage.removeItem(LIVE_MODEL_CACHE_KEY);
+        const freshModel = await resolveLiveModel(trimmedKey, true);
+        if (freshModel && freshModel !== modelName) {
+          this.resolvedModel = freshModel;
+          this.useLowLatencyTuning = true;
+          await connectWithTuningFallback(freshModel);
         } else {
-          throw err;
+          throw firstErr;
         }
       }
     } catch (err) {
@@ -871,6 +901,34 @@ export class GeminiLiveClient {
       this.ws = ws;
 
       let settled = false;
+      const connectTimeoutId = window.setTimeout(() => {
+        if (!settled) {
+          settled = true;
+          try {
+            ws._suppressCloseReconnect = true;
+            ws.close(1000, 'Connection timeout');
+          } catch {
+            // Ignore close errors
+          }
+          reject(new Error('Connection timed out reaching Gemini Live. Check internet or API key.'));
+        }
+      }, 12000);
+
+      const finishSetupOk = () => {
+        clearTimeout(connectTimeoutId);
+        if (!settled) {
+          settled = true;
+          resolve();
+        }
+      };
+
+      const finishSetupErr = (err) => {
+        clearTimeout(connectTimeoutId);
+        if (!settled) {
+          settled = true;
+          reject(err);
+        }
+      };
 
       ws.addEventListener('open', () => {
         ws.send(JSON.stringify(this.buildSetupPayload(modelName, useLowLatencyTuning)));
@@ -898,12 +956,10 @@ export class GeminiLiveClient {
             this.isReconnecting = false;
             this.reconnectAttempts = 0;
             this.emitStatus('connected', wasResumed ? 'resumed' : 'Live session active');
-            // Send an initial screen frame immediately so Aarav sees the screen right away
+            // Send an initial screen frame immediately so Ganpat sees the screen right away
             this.captureAndSendScreenFrame();
-            if (!settled) {
-              settled = true;
-              resolve();
-            }
+            this.flushPendingTextQueue();
+            finishSetupOk();
             return;
           }
 
@@ -916,14 +972,14 @@ export class GeminiLiveClient {
       ws.addEventListener('error', () => {
         const errorMsg = 'WebSocket error connecting to Gemini Live API.';
         if (!settled) {
-          settled = true;
-          reject(new Error(errorMsg));
+          finishSetupErr(new Error(errorMsg));
         } else if (!ws._suppressCloseReconnect && !this.intentionalDisconnect) {
           console.warn('[GeminiLive]', errorMsg);
         }
       });
 
       ws.addEventListener('close', (event) => {
+        clearTimeout(connectTimeoutId);
         const reason = event.reason || `Code ${event.code}`;
         this.ws = null;
         this.setupComplete = false;
@@ -931,15 +987,13 @@ export class GeminiLiveClient {
 
         if (ws._suppressCloseReconnect || this.intentionalDisconnect) {
           if (!settled) {
-            settled = true;
-            resolve();
+            finishSetupOk();
           }
           return;
         }
 
         if (!settled) {
-          settled = true;
-          reject(new Error(`WebSocket closed before setup completed (${reason})`));
+          finishSetupErr(new Error(`WebSocket closed before setup completed (${reason})`));
           return;
         }
 
@@ -1128,8 +1182,27 @@ export class GeminiLiveClient {
     return true;
   }
 
+  flushPendingTextQueue() {
+    if (!Array.isArray(this.pendingTextQueue) || this.pendingTextQueue.length === 0) return;
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN || !this.setupComplete) return;
+    const queued = this.pendingTextQueue.splice(0, this.pendingTextQueue.length);
+    for (const msg of queued) {
+      this.sendJson({
+        clientContent: {
+          turns: [
+            {
+              role: 'user',
+              parts: [{ text: msg }]
+            }
+          ],
+          turnComplete: true
+        }
+      });
+    }
+  }
+
   /**
-   * Send a typed user text message to Gemini Live.
+   * Send a typed user text message to Gemini Live (or queue cleanly while connecting/reconnecting).
    * @param {string} text
    */
   sendText(text) {
@@ -1139,7 +1212,7 @@ export class GeminiLiveClient {
     // Refresh screen snapshot right alongside typed queries
     this.captureAndSendScreenFrame();
 
-    return this.sendJson({
+    const sentNow = this.sendJson({
       clientContent: {
         turns: [
           {
@@ -1150,18 +1223,30 @@ export class GeminiLiveClient {
         turnComplete: true
       }
     });
+    if (sentNow) return true;
+
+    if (this.isConnecting || this.isReconnecting) {
+      this.pendingTextQueue.push(cleanText);
+      if (this.pendingTextQueue.length > 8) this.pendingTextQueue.shift();
+      return 'queued';
+    }
+    return false;
   }
 
   async startMicrophoneCapture() {
-    this.micStream = await navigator.mediaDevices.getUserMedia({
-      audio: {
-        channelCount: 1,
-        echoCancellation: true,
-        noiseSuppression: true,
-        autoGainControl: true
-      },
-      video: false
-    });
+    try {
+      this.micStream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          channelCount: 1,
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true
+        },
+        video: false
+      });
+    } catch {
+      this.micStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+    }
 
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
     this.micContext = new AudioCtx();
@@ -1605,6 +1690,7 @@ export class GeminiLiveClient {
     this.intentionalDisconnect = true;
     this.resumptionHandle = null;
     this.reconnectAttempts = 0;
+    this.pendingTextQueue = [];
     this.cleanupMedia();
     this.closeWebSocket();
     this.emitStatus('disconnected', 'Disconnected');

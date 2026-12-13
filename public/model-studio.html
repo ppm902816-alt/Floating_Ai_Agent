@@ -3,18 +3,16 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Ganpat 3D Model Studio</title>
+    <title>Ganpat 3D Model &amp; Search Bar Studio</title>
     <style>
       :root {
         --bg: #070b14;
-        --panel: rgba(15, 23, 42, 0.78);
+        --panel: rgba(15, 23, 42, 0.8);
         --panel-border: rgba(148, 163, 184, 0.16);
         --text: #f8fafc;
         --muted: #94a3b8;
         --accent: #38bdf8;
-        --accent-2: #818cf8;
         --success: #34d399;
-        --danger: #f87171;
       }
 
       * {
@@ -31,11 +29,11 @@
           radial-gradient(circle at 86% 18%, rgba(129, 140, 248, 0.16), transparent 40%),
           radial-gradient(circle at 50% 92%, rgba(34, 211, 238, 0.12), transparent 44%),
           var(--bg);
-        padding: 28px 20px 48px;
+        padding: 28px 20px 56px;
       }
 
       .container {
-        max-width: 1040px;
+        max-width: 1120px;
         margin: 0 auto;
       }
 
@@ -61,8 +59,8 @@
       }
 
       .orb {
-        width: 40px;
-        height: 40px;
+        width: 42px;
+        height: 42px;
         border-radius: 50%;
         background: conic-gradient(from 0deg, #38bdf8, #818cf8, #ec4899, #22d3ee, #38bdf8);
         box-shadow: 0 0 22px rgba(56, 189, 248, 0.45);
@@ -72,20 +70,19 @@
       }
 
       .orb-inner {
-        width: 28px;
-        height: 28px;
+        width: 30px;
+        height: 30px;
         border-radius: 50%;
         background: #0b1120;
         display: grid;
         place-items: center;
-        font-size: 15px;
+        font-size: 16px;
       }
 
       h1 {
         margin: 0;
         font-size: 20px;
         font-weight: 700;
-        letter-spacing: 0.01em;
       }
 
       .subtitle {
@@ -132,7 +129,7 @@
 
       .btn {
         border: 1px solid var(--panel-border);
-        background: rgba(30, 41, 59, 0.8);
+        background: rgba(30, 41, 59, 0.82);
         color: var(--text);
         border-radius: 12px;
         padding: 9px 14px;
@@ -162,7 +159,7 @@
       .presets-bar {
         display: flex;
         align-items: center;
-        gap: 10px;
+        gap: 9px;
         flex-wrap: wrap;
         margin-bottom: 20px;
       }
@@ -188,14 +185,14 @@
 
       .preset-chip:hover,
       .preset-chip.active {
-        background: rgba(56, 189, 248, 0.18);
+        background: rgba(56, 189, 248, 0.2);
         border-color: rgba(56, 189, 248, 0.65);
         color: #fff;
       }
 
       .grid {
         display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+        grid-template-columns: repeat(auto-fit, minmax(310px, 1fr));
         gap: 18px;
       }
 
@@ -206,6 +203,10 @@
         padding: 20px;
         backdrop-filter: blur(18px);
         box-shadow: 0 14px 36px rgba(2, 6, 23, 0.42);
+      }
+
+      .card.wide {
+        grid-column: 1 / -1;
       }
 
       .card h2 {
@@ -249,6 +250,10 @@
         display: grid;
         grid-template-columns: repeat(3, 1fr);
         gap: 8px;
+      }
+
+      .segmented.cols-4 {
+        grid-template-columns: repeat(4, 1fr);
       }
 
       .seg-btn {
@@ -366,6 +371,115 @@
         font-size: 19px;
       }
 
+      /* Search Bar Themes Gallery & Live Interactive Preview */
+      .search-themes-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+        gap: 10px;
+        margin-bottom: 16px;
+      }
+
+      .search-theme-card {
+        border: 1px solid var(--panel-border);
+        background: rgba(15, 23, 42, 0.72);
+        border-radius: 14px;
+        padding: 10px 12px;
+        cursor: pointer;
+        text-align: left;
+        color: var(--text);
+        transition: all 0.15s ease;
+      }
+
+      .search-theme-card:hover {
+        border-color: rgba(56, 189, 248, 0.5);
+      }
+
+      .search-theme-card.active {
+        border-color: #38bdf8;
+        background: rgba(56, 189, 248, 0.14);
+        box-shadow: 0 0 18px rgba(56, 189, 248, 0.18);
+      }
+
+      .swatch-strip {
+        height: 8px;
+        border-radius: 999px;
+        margin-bottom: 8px;
+      }
+
+      .search-theme-title {
+        font-size: 13px;
+        font-weight: 600;
+      }
+
+      .search-theme-sub {
+        font-size: 11px;
+        color: var(--muted);
+        margin-top: 2px;
+      }
+
+      .preview-stage {
+        padding: 20px;
+        border-radius: 16px;
+        background: rgba(2, 6, 23, 0.75);
+        border: 1px dashed rgba(148, 163, 184, 0.25);
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 10px;
+      }
+
+      .preview-label {
+        font-size: 11px;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: var(--muted);
+      }
+
+      .preview-chat-bar {
+        width: 100%;
+        max-width: 340px;
+        height: 46px;
+        border-radius: 999px;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 0 14px;
+        color: #f8fafc;
+        font-size: 14px;
+        transition: all 0.22s ease;
+      }
+
+      .preview-chat-bar[data-theme='aurora'] {
+        background: linear-gradient(180deg, rgba(30, 36, 48, 0.85) 0%, rgba(17, 25, 42, 0.9) 56%, rgba(30, 64, 155, 0.82) 100%);
+        border: 1px solid rgba(191, 219, 254, 0.34);
+        box-shadow: inset 0 -4px 12px rgba(224, 242, 254, 0.52), 0 8px 26px rgba(37, 99, 235, 0.38);
+      }
+      .preview-chat-bar[data-theme='cyber'] {
+        background: linear-gradient(180deg, rgba(19, 14, 38, 0.9) 0%, rgba(14, 18, 42, 0.94) 60%, rgba(168, 85, 247, 0.65) 100%);
+        border: 1px solid rgba(217, 70, 239, 0.5);
+        box-shadow: inset 0 -4px 14px rgba(34, 211, 238, 0.5), 0 8px 26px rgba(192, 38, 211, 0.38);
+      }
+      .preview-chat-bar[data-theme='midnight'] {
+        background: linear-gradient(180deg, rgba(15, 17, 23, 0.94) 0%, rgba(9, 11, 16, 0.98) 100%);
+        border: 1px solid rgba(148, 163, 184, 0.32);
+        box-shadow: inset 0 -3px 10px rgba(148, 163, 184, 0.22), 0 8px 24px rgba(0, 0, 0, 0.65);
+      }
+      .preview-chat-bar[data-theme='sunset'] {
+        background: linear-gradient(180deg, rgba(36, 18, 24, 0.88) 0%, rgba(28, 14, 22, 0.92) 55%, rgba(234, 88, 12, 0.72) 100%);
+        border: 1px solid rgba(251, 146, 60, 0.48);
+        box-shadow: inset 0 -4px 13px rgba(253, 186, 116, 0.52), 0 8px 26px rgba(234, 88, 12, 0.36);
+      }
+      .preview-chat-bar[data-theme='emerald'] {
+        background: linear-gradient(180deg, rgba(10, 28, 24, 0.88) 0%, rgba(7, 22, 20, 0.92) 58%, rgba(16, 185, 129, 0.7) 100%);
+        border: 1px solid rgba(52, 211, 153, 0.45);
+        box-shadow: inset 0 -4px 13px rgba(110, 231, 183, 0.48), 0 8px 26px rgba(16, 185, 129, 0.35);
+      }
+      .preview-chat-bar[data-theme='gold'] {
+        background: linear-gradient(180deg, rgba(28, 24, 14, 0.9) 0%, rgba(18, 15, 9, 0.94) 58%, rgba(217, 119, 6, 0.68) 100%);
+        border: 1px solid rgba(251, 191, 36, 0.48);
+        box-shadow: inset 0 -4px 13px rgba(253, 224, 71, 0.46), 0 8px 26px rgba(217, 119, 6, 0.35);
+      }
+
       .toast {
         position: fixed;
         bottom: 20px;
@@ -395,8 +509,8 @@
         <div class="brand">
           <div class="orb"><div class="orb-inner">🕶️</div></div>
           <div>
-            <h1>Ganpat 3D Model Studio</h1>
-            <p class="subtitle">Customize glasses, jacket, inner tee, chain, RGB aura, mood & camera live</p>
+            <h1>Ganpat 3D Model &amp; Search Bar Studio</h1>
+            <p class="subtitle">Customize front/backside style, chain stack, search bar themes, 360° view, moods &amp; gestures live</p>
           </div>
         </div>
         <div class="status-group">
@@ -404,21 +518,72 @@
             <span class="sync-dot"></span>
             <span id="sync-label">Connecting...</span>
           </div>
+          <button id="btn-export" class="btn" type="button">Copy Theme JSON</button>
           <button id="btn-reset" class="btn danger" type="button">Reset Default</button>
           <button id="btn-apply" class="btn primary" type="button">Apply Now</button>
         </div>
       </header>
 
       <div class="presets-bar">
-        <span class="presets-label">Presets:</span>
+        <span class="presets-label">Full Themes:</span>
         <button class="preset-chip" type="button" data-preset="signature">🕶️ Ganpat Signature</button>
         <button class="preset-chip" type="button" data-preset="dark">🖤 All Black Agent</button>
         <button class="preset-chip" type="button" data-preset="cyber">⚡ Cyber Neon</button>
         <button class="preset-chip" type="button" data-preset="royal">👑 Royal Gold</button>
+        <button class="preset-chip" type="button" data-preset="crimson">🔥 Crimson Iron</button>
+        <button class="preset-chip" type="button" data-preset="emerald">💚 Emerald Street</button>
+        <button class="preset-chip" type="button" data-preset="sunset">🌅 Sunset Vibe</button>
         <button class="preset-chip" type="button" data-preset="minimal">🌿 Clean Casual</button>
       </div>
 
       <div class="grid">
+        <!-- Search Bar Themes Card -->
+        <section class="card wide">
+          <h2>🔍 Search &amp; Chat Bar Themes</h2>
+          <div class="search-themes-grid" id="search-theme-grid">
+            <button class="search-theme-card" type="button" data-search-theme="aurora">
+              <div class="swatch-strip" style="background: linear-gradient(90deg, #1e3a8a, #60a5fa, #e0f2fe);"></div>
+              <div class="search-theme-title">Gemini Aurora</div>
+              <div class="search-theme-sub">Blue-white frosted glow</div>
+            </button>
+            <button class="search-theme-card" type="button" data-search-theme="cyber">
+              <div class="swatch-strip" style="background: linear-gradient(90deg, #7e22ce, #ec4899, #22d3ee);"></div>
+              <div class="search-theme-title">Cyberpunk Plasma</div>
+              <div class="search-theme-sub">Neon violet &amp; cyan edge</div>
+            </button>
+            <button class="search-theme-card" type="button" data-search-theme="midnight">
+              <div class="swatch-strip" style="background: linear-gradient(90deg, #090d16, #334155, #94a3b8);"></div>
+              <div class="search-theme-title">Midnight Minimal</div>
+              <div class="search-theme-sub">Stealth obsidian rim</div>
+            </button>
+            <button class="search-theme-card" type="button" data-search-theme="sunset">
+              <div class="swatch-strip" style="background: linear-gradient(90deg, #9a3412, #fb923c, #fb7185);"></div>
+              <div class="search-theme-title">Sunset Fire</div>
+              <div class="search-theme-sub">Amber &amp; rose crescent</div>
+            </button>
+            <button class="search-theme-card" type="button" data-search-theme="emerald">
+              <div class="swatch-strip" style="background: linear-gradient(90deg, #065f46, #34d399, #22d3ee);"></div>
+              <div class="search-theme-title">Emerald Matrix</div>
+              <div class="search-theme-sub">Jade green neon arc</div>
+            </button>
+            <button class="search-theme-card" type="button" data-search-theme="gold">
+              <div class="swatch-strip" style="background: linear-gradient(90deg, #78350f, #f59e0b, #fef08a);"></div>
+              <div class="search-theme-title">Gold Luxury</div>
+              <div class="search-theme-sub">Warm brushed gold glow</div>
+            </button>
+          </div>
+          <div class="preview-stage">
+            <div class="preview-label">Live Search Bar Preview (Synced to Desktop Widget)</div>
+            <div id="live-bar-preview" class="preview-chat-bar" data-theme="aurora">
+              <span>+</span>
+              <span>📹</span>
+              <span style="flex:1; opacity:0.75;">Ask Ganpat...</span>
+              <span>🎙️</span>
+              <span>×</span>
+            </div>
+          </div>
+        </section>
+
         <!-- Eyewear Card -->
         <section class="card">
           <h2>🕶️ Glasses &amp; Lenses</h2>
@@ -451,9 +616,9 @@
           </div>
         </section>
 
-        <!-- Outfit Card -->
+        <!-- Front Outfit & Hair Card -->
         <section class="card">
-          <h2>🧥 Outfit &amp; Colors</h2>
+          <h2>🧥 Front Jacket, Face &amp; Hair</h2>
           <div class="field color-grid">
             <div class="color-box">
               <span>Jacket</span>
@@ -473,34 +638,82 @@
             </div>
           </div>
           <div class="field">
-            <div class="field-row">
-              <label for="skinTone">Skin Complexion</label>
-            </div>
             <div class="color-box">
-              <span>Skin Tone</span>
+              <span>Skin Complexion</span>
               <input id="skinTone" type="color" value="#d89d76" />
             </div>
           </div>
           <div class="field">
             <div class="field-row">
-              <label for="hairDarkness">Hair Darkness</label>
+              <label for="hairDarkness">Scalp Hair Darkness (Clean Hairline)</label>
               <span id="val-hair" class="val-badge">86%</span>
             </div>
             <input id="hairDarkness" type="range" min="0" max="0.95" step="0.01" value="0.86" />
           </div>
         </section>
 
-        <!-- Chain & Lighting Card -->
+        <!-- Backside Customization & 360 Rotation Card -->
         <section class="card">
-          <h2>⛓️ Neck Chain &amp; Aura</h2>
-          <div class="switch-row">
-            <label for="showChain">Show Neck Chain</label>
-            <input id="showChain" type="checkbox" checked />
+          <h2>🔄 Backside Customization &amp; 360° View</h2>
+          <div class="field">
+            <div class="field-row">
+              <label for="viewAngle">Rotate Avatar (Front 0° / Back 180°)</label>
+              <span id="val-angle" class="val-badge">0°</span>
+            </div>
+            <input id="viewAngle" type="range" min="0" max="360" step="1" value="0" />
           </div>
-
+          <div class="field">
+            <div class="segmented cols-4" id="view-angle-quick">
+              <button class="seg-btn" type="button" data-angle="0">Front</button>
+              <button class="seg-btn" type="button" data-angle="90">Side</button>
+              <button class="seg-btn" type="button" data-angle="180">Back</button>
+              <button class="seg-btn" type="button" data-angle="270">Other</button>
+            </div>
+          </div>
+          <div class="switch-row">
+            <label for="autoRotate">360° Auto-Spin Turntable</label>
+            <input id="autoRotate" type="checkbox" />
+          </div>
           <div class="field color-grid">
             <div class="color-box">
-              <span>Chain</span>
+              <span>Back Coat</span>
+              <input id="backColor" type="color" value="#cbd5e1" />
+            </div>
+            <div class="color-box">
+              <span>Back Accent</span>
+              <input id="backAccentColor" type="color" value="#38bdf8" />
+            </div>
+          </div>
+          <div class="field">
+            <div class="field-row"><label for="backDesign">Back Graphic Pattern</label></div>
+            <select id="backDesign">
+              <option value="arc">Arc Core Reactor Ring</option>
+              <option value="stripes">Racing Twin Stripes</option>
+              <option value="cyber">Cyber Chevron Wings</option>
+              <option value="crest">Diamond Crest Emblem</option>
+              <option value="none">Clean Solid Back</option>
+            </select>
+          </div>
+        </section>
+
+        <!-- Chain Bunch & Lighting Card -->
+        <section class="card">
+          <h2>⛓️ Neck Chain Bunch &amp; Aura</h2>
+          <div class="switch-row">
+            <label for="showChain">Show Neck Chains</label>
+            <input id="showChain" type="checkbox" checked />
+          </div>
+          <div class="field">
+            <div class="field-row"><label>Chain Stack Style</label></div>
+            <div class="segmented" id="chain-style-group">
+              <button class="seg-btn" type="button" data-chain="layered">4-Chain Bunch</button>
+              <button class="seg-btn" type="button" data-chain="cuban">Heavy Cuban</button>
+              <button class="seg-btn" type="button" data-chain="single">Single</button>
+            </div>
+          </div>
+          <div class="field color-grid">
+            <div class="color-box">
+              <span>Chains</span>
               <input id="chainColor" type="color" value="#f1f5f9" />
             </div>
             <div class="color-box">
@@ -525,7 +738,7 @@
 
         <!-- Mood & Live Gestures Card -->
         <section class="card">
-          <h2>🎭 Mood &amp; Live Gestures</h2>
+          <h2>🎭 Mood &amp; Live Hand Gestures</h2>
           <div class="field">
             <div class="field-row"><label for="avatarMood">Base Facial Mood</label></div>
             <select id="avatarMood">
@@ -538,7 +751,7 @@
           </div>
 
           <div class="field">
-            <div class="field-row"><label>Test 3D Gestures on Avatar</label></div>
+            <div class="field-row"><label>Test 3D Hand Gestures</label></div>
             <div class="gesture-grid">
               <button class="gesture-btn" type="button" data-gesture="namaste"><span class="em">🙏</span>Namaste</button>
               <button class="gesture-btn" type="button" data-gesture="handup"><span class="em">👋</span>Wave</button>
@@ -567,13 +780,20 @@
         lapelColor: '#ebf0f7',
         innerColor: '#090a0f',
         pantsColor: '#1e293b',
+        backColor: '#cbd5e1',
+        backAccentColor: '#38bdf8',
+        backDesign: 'arc',
         skinTone: '#d89d76',
         hairDarkness: 0.86,
         showChain: true,
+        chainStyle: 'layered',
         chainColor: '#f1f5f9',
         pendantColor: '#fbbf24',
         showRgbAura: true,
         cameraDistance: 0.62,
+        viewAngle: 0,
+        autoRotate: false,
+        searchBarTheme: 'aurora',
         avatarMood: 'happy'
       };
 
@@ -585,8 +805,13 @@
           jacketColor: '#111827',
           lapelColor: '#1f2937',
           innerColor: '#f8fafc',
+          backColor: '#0f172a',
+          backAccentColor: '#94a3b8',
+          backDesign: 'stripes',
+          chainStyle: 'cuban',
           chainColor: '#e2e8f0',
-          pendantColor: '#38bdf8'
+          pendantColor: '#38bdf8',
+          searchBarTheme: 'midnight'
         },
         cyber: {
           ...DEFAULT_CONFIG,
@@ -597,9 +822,14 @@
           jacketColor: '#0f172a',
           lapelColor: '#22d3ee',
           innerColor: '#020617',
+          backColor: '#0f172a',
+          backAccentColor: '#ec4899',
+          backDesign: 'cyber',
+          chainStyle: 'layered',
           chainColor: '#38bdf8',
           pendantColor: '#a855f7',
-          showRgbAura: true
+          showRgbAura: true,
+          searchBarTheme: 'cyber'
         },
         royal: {
           ...DEFAULT_CONFIG,
@@ -609,8 +839,61 @@
           jacketColor: '#1e1b4b',
           lapelColor: '#fbbf24',
           innerColor: '#09090b',
+          backColor: '#1e1b4b',
+          backAccentColor: '#fbbf24',
+          backDesign: 'crest',
+          chainStyle: 'layered',
           chainColor: '#fbbf24',
-          pendantColor: '#fef08a'
+          pendantColor: '#fef08a',
+          searchBarTheme: 'gold'
+        },
+        crimson: {
+          ...DEFAULT_CONFIG,
+          glassesShape: 'square',
+          glassesFrameColor: '#991b1b',
+          glassesLensColor: '#450a0a',
+          jacketColor: '#7f1d1d',
+          lapelColor: '#fbbf24',
+          innerColor: '#09090b',
+          backColor: '#7f1d1d',
+          backAccentColor: '#38bdf8',
+          backDesign: 'arc',
+          chainStyle: 'layered',
+          chainColor: '#fbbf24',
+          pendantColor: '#22d3ee',
+          searchBarTheme: 'sunset'
+        },
+        emerald: {
+          ...DEFAULT_CONFIG,
+          glassesShape: 'square',
+          glassesFrameColor: '#10b981',
+          glassesLensColor: '#022c22',
+          jacketColor: '#064e3b',
+          lapelColor: '#34d399',
+          innerColor: '#020617',
+          backColor: '#064e3b',
+          backAccentColor: '#34d399',
+          backDesign: 'stripes',
+          chainStyle: 'cuban',
+          chainColor: '#e2e8f0',
+          pendantColor: '#10b981',
+          searchBarTheme: 'emerald'
+        },
+        sunset: {
+          ...DEFAULT_CONFIG,
+          glassesShape: 'round',
+          glassesFrameColor: '#fb923c',
+          glassesLensColor: '#431407',
+          jacketColor: '#fff7ed',
+          lapelColor: '#fb923c',
+          innerColor: '#1c1917',
+          backColor: '#ffedd5',
+          backAccentColor: '#ea580c',
+          backDesign: 'cyber',
+          chainStyle: 'layered',
+          chainColor: '#fde68a',
+          pendantColor: '#fb7185',
+          searchBarTheme: 'sunset'
         },
         minimal: {
           ...DEFAULT_CONFIG,
@@ -618,8 +901,11 @@
           jacketColor: '#f1f5f9',
           lapelColor: '#ffffff',
           innerColor: '#334155',
+          backColor: '#e2e8f0',
+          backDesign: 'none',
           showChain: false,
-          showRgbAura: false
+          showRgbAura: false,
+          searchBarTheme: 'midnight'
         }
       };
 
@@ -630,6 +916,7 @@
       const syncPill = document.getElementById('sync-pill');
       const syncLabel = document.getElementById('sync-label');
       const toastEl = document.getElementById('toast');
+      const liveBarPreview = document.getElementById('live-bar-preview');
 
       function showToast(msg) {
         toastEl.textContent = msg;
@@ -648,6 +935,15 @@
         document.querySelectorAll('#glasses-shape-group .seg-btn').forEach((btn) => {
           btn.classList.toggle('active', btn.dataset.shape === currentConfig.glassesShape);
         });
+        document.querySelectorAll('#chain-style-group .seg-btn').forEach((btn) => {
+          btn.classList.toggle('active', btn.dataset.chain === currentConfig.chainStyle);
+        });
+        document.querySelectorAll('#search-theme-grid .search-theme-card').forEach((card) => {
+          card.classList.toggle('active', card.dataset.searchTheme === currentConfig.searchBarTheme);
+        });
+        if (liveBarPreview) {
+          liveBarPreview.dataset.theme = currentConfig.searchBarTheme || 'aurora';
+        }
 
         [
           'glassesFrameColor',
@@ -656,6 +952,9 @@
           'lapelColor',
           'innerColor',
           'pantsColor',
+          'backColor',
+          'backAccentColor',
+          'backDesign',
           'skinTone',
           'chainColor',
           'pendantColor',
@@ -674,12 +973,18 @@
         document.getElementById('cameraDistance').value = currentConfig.cameraDistance;
         document.getElementById('val-zoom').textContent = Number(currentConfig.cameraDistance).toFixed(2);
 
+        document.getElementById('viewAngle').value = currentConfig.viewAngle ?? 0;
+        document.getElementById('val-angle').textContent = `${Math.round(currentConfig.viewAngle ?? 0)}°`;
+
         document.getElementById('showChain').checked = Boolean(currentConfig.showChain);
         document.getElementById('showRgbAura').checked = Boolean(currentConfig.showRgbAura);
+        document.getElementById('autoRotate').checked = Boolean(currentConfig.autoRotate);
       }
 
       function readForm() {
         const activeShape = document.querySelector('#glasses-shape-group .seg-btn.active')?.dataset.shape || 'round';
+        const activeChain = document.querySelector('#chain-style-group .seg-btn.active')?.dataset.chain || 'layered';
+        const activeSearch = document.querySelector('#search-theme-grid .search-theme-card.active')?.dataset.searchTheme || 'aurora';
         return {
           glassesShape: activeShape,
           glassesFrameColor: document.getElementById('glassesFrameColor').value,
@@ -689,13 +994,20 @@
           lapelColor: document.getElementById('lapelColor').value,
           innerColor: document.getElementById('innerColor').value,
           pantsColor: document.getElementById('pantsColor').value,
+          backColor: document.getElementById('backColor').value,
+          backAccentColor: document.getElementById('backAccentColor').value,
+          backDesign: document.getElementById('backDesign').value,
           skinTone: document.getElementById('skinTone').value,
           hairDarkness: Number(document.getElementById('hairDarkness').value),
           showChain: document.getElementById('showChain').checked,
+          chainStyle: activeChain,
           chainColor: document.getElementById('chainColor').value,
           pendantColor: document.getElementById('pendantColor').value,
           showRgbAura: document.getElementById('showRgbAura').checked,
           cameraDistance: Number(document.getElementById('cameraDistance').value),
+          viewAngle: Number(document.getElementById('viewAngle').value),
+          autoRotate: document.getElementById('autoRotate').checked,
+          searchBarTheme: activeSearch,
           avatarMood: document.getElementById('avatarMood').value
         };
       }
@@ -704,6 +1016,9 @@
         const cfg = readForm();
         currentConfig = cfg;
         localStorage.setItem('ganpat_model_studio_v1', JSON.stringify(cfg));
+        if (liveBarPreview) {
+          liveBarPreview.dataset.theme = cfg.searchBarTheme || 'aurora';
+        }
 
         clearTimeout(syncTimer);
         const send = async () => {
@@ -716,7 +1031,7 @@
             const data = await res.json();
             if (res.ok && data?.ok) {
               setConnectedState(true, 'Synced with Ganpat');
-              if (immediate) showToast('Applied to Ganpat 3D model!');
+              if (immediate) showToast('Applied live to Ganpat!');
             } else {
               setConnectedState(false, 'Saved locally');
             }
@@ -748,11 +1063,7 @@
         }
         try {
           const cached = JSON.parse(localStorage.getItem('ganpat_model_studio_v1') || 'null');
-          if (cached) {
-            renderForm(cached);
-          } else {
-            renderForm(DEFAULT_CONFIG);
-          }
+          renderForm(cached || DEFAULT_CONFIG);
         } catch {
           renderForm(DEFAULT_CONFIG);
         }
@@ -767,6 +1078,32 @@
         });
       });
 
+      document.querySelectorAll('#chain-style-group .seg-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          document.querySelectorAll('#chain-style-group .seg-btn').forEach((b) => b.classList.remove('active'));
+          btn.classList.add('active');
+          pushConfig(true);
+        });
+      });
+
+      document.querySelectorAll('#search-theme-grid .search-theme-card').forEach((card) => {
+        card.addEventListener('click', () => {
+          document.querySelectorAll('#search-theme-grid .search-theme-card').forEach((c) => c.classList.remove('active'));
+          card.classList.add('active');
+          pushConfig(true);
+        });
+      });
+
+      document.querySelectorAll('#view-angle-quick .seg-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const deg = Number(btn.dataset.angle || 0);
+          document.getElementById('autoRotate').checked = false;
+          document.getElementById('viewAngle').value = deg;
+          document.getElementById('val-angle').textContent = `${deg}°`;
+          pushConfig(true);
+        });
+      });
+
       [
         'glassesFrameColor',
         'glassesLensColor',
@@ -775,6 +1112,9 @@
         'lapelColor',
         'innerColor',
         'pantsColor',
+        'backColor',
+        'backAccentColor',
+        'backDesign',
         'skinTone',
         'hairDarkness',
         'showChain',
@@ -782,6 +1122,8 @@
         'pendantColor',
         'showRgbAura',
         'cameraDistance',
+        'viewAngle',
+        'autoRotate',
         'avatarMood'
       ].forEach((id) => {
         const el = document.getElementById(id);
@@ -793,6 +1135,9 @@
             document.getElementById('val-hair').textContent = `${Math.round(Number(el.value) * 100)}%`;
           } else if (id === 'cameraDistance') {
             document.getElementById('val-zoom').textContent = Number(el.value).toFixed(2);
+          } else if (id === 'viewAngle') {
+            document.getElementById('autoRotate').checked = false;
+            document.getElementById('val-angle').textContent = `${Math.round(Number(el.value))}°`;
           }
           pushConfig(false);
         });
@@ -826,6 +1171,15 @@
             showToast('Start Ganpat app to trigger 3D gestures.');
           }
         });
+      });
+
+      document.getElementById('btn-export').addEventListener('click', async () => {
+        try {
+          await navigator.clipboard.writeText(JSON.stringify(readForm(), null, 2));
+          showToast('Theme JSON copied to clipboard!');
+        } catch {
+          showToast('Could not access clipboard.');
+        }
       });
 
       document.getElementById('btn-apply').addEventListener('click', () => pushConfig(true));

@@ -44,6 +44,7 @@ const btnCloseCode = document.getElementById('btn-close-code');
 const gestureBar = document.getElementById('gesture-bar');
 const chatForm = document.getElementById('chat-form');
 const chatInput = document.getElementById('chat-input');
+const btnSendChat = document.getElementById('btn-send-chat');
 const btnBarPlus = document.getElementById('btn-bar-plus');
 const btnBarCamera = document.getElementById('btn-bar-camera');
 const btnBarMic = document.getElementById('btn-bar-mic');
@@ -108,15 +109,24 @@ const DEFAULT_MODEL_CONFIG = {
   lapelColor: '#ebf0f7',
   innerColor: '#090a0f',
   pantsColor: '#1e293b',
+  backColor: '#cbd5e1',
+  backAccentColor: '#38bdf8',
+  backDesign: 'arc',
   skinTone: '#d89d76',
   hairDarkness: 0.86,
   showChain: true,
+  chainStyle: 'layered',
   chainColor: '#f1f5f9',
   pendantColor: '#fbbf24',
   showRgbAura: true,
   cameraDistance: 0.62,
+  viewAngle: 0,
+  autoRotate: false,
+  searchBarTheme: 'aurora',
   avatarMood: 'happy'
 };
+let targetArmatureYawRad = 0;
+let autoSpinYawRad = 0;
 let currentModelConfig = { ...DEFAULT_MODEL_CONFIG };
 const avatarHeadMaterials = [];
 const avatarBodyMaterials = [];
@@ -164,6 +174,8 @@ let speakingGestureIndex = 0;
 let chatPromptHistory = [];
 let chatHistoryCursor = -1;
 let isListeningPulseTimer = null;
+let isVoicePreviewInInput = false;
+let voiceCommitTimer = null;
 
 // Ultra-low-latency playback jitter buffer (12ms minimizes speech delay)
 const INITIAL_JITTER_BUFFER_MS = 12;
@@ -237,9 +249,10 @@ function appendChatMemory(role, rawText) {
 function renderChatDrawer() {
   if (!chatMessagesEl || !chatDrawer || chatDrawer.classList.contains('hidden')) return;
   const list = loadChatMemory();
+  const liveUser = userSpeechBuffer.replace(/\s+/g, ' ').trim();
   const liveReply = turnTranscriptBuffer.replace(/\s+/g, ' ').trim();
   chatMessagesEl.textContent = '';
-  if (list.length === 0 && !liveReply) {
+  if (list.length === 0 && !liveUser && !liveReply) {
     const emptyEl = document.createElement('div');
     emptyEl.className = 'chat-msg-empty';
     emptyEl.textContent = 'No messages yet. Ask Ganpat anything!';
@@ -251,6 +264,12 @@ function renderChatDrawer() {
     msgEl.className = `chat-msg ${item.role === 'user' ? 'user' : 'assistant'}`;
     msgEl.textContent = item.text;
     chatMessagesEl.appendChild(msgEl);
+  }
+  if (liveUser) {
+    const userLiveEl = document.createElement('div');
+    userLiveEl.className = 'chat-msg user streaming';
+    userLiveEl.textContent = liveUser;
+    chatMessagesEl.appendChild(userLiveEl);
   }
   if (liveReply) {
     const liveEl = document.createElement('div');
@@ -1045,33 +1064,36 @@ function applyBlackHairToHeadMaterial(mat, config = currentModelConfig) {
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
-        '#include <common>\nvarying vec2 vJarvisHeadUv;'
+        '#include <common>\nvarying vec3 vHeadRestPos;'
       )
       .replace(
         '#include <begin_vertex>',
-        '#include <begin_vertex>\nvJarvisHeadUv = uv;'
+        '#include <begin_vertex>\nvHeadRestPos = position;'
       );
 
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <common>',
-        '#include <common>\nuniform float uHairDarkness;\nvarying vec2 vJarvisHeadUv;'
+        '#include <common>\nuniform float uHairDarkness;\nvarying vec3 vHeadRestPos;'
       )
       .replace(
         '#include <map_fragment>',
         `#include <map_fragment>
-        // Keep the central face (eyes, forehead, nose, cheeks, mouth) 100% untouched;
-        // darken only scalp hair in the outer crown/side UV zone cleanly based on uHairDarkness.
-        bool inFaceCenter = (vJarvisHeadUv.x > 0.34) && (vJarvisHeadUv.x < 0.66) && (vJarvisHeadUv.y > 0.13) && (vJarvisHeadUv.y < 0.72);
-        bool inHairZone = !inFaceCenter && ((vJarvisHeadUv.y < 0.22) || (vJarvisHeadUv.x < 0.34 && vJarvisHeadUv.y < 0.64) || (vJarvisHeadUv.x > 0.66 && vJarvisHeadUv.y < 0.64));
-        if (inHairZone) {
-          float hairMask = smoothstep(0.26, 0.16, diffuseColor.r);
-          float darkenFactor = clamp(1.0 - uHairDarkness, 0.05, 1.0);
-          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * darkenFactor, hairMask);
+        // Clean 3D crown/scalp + chroma skin protection so forehead & hairline have zero black spots
+        float topCrownMask = smoothstep(1.695, 1.742, vHeadRestPos.y);
+        float backSideMask = smoothstep(0.032, -0.015, vHeadRestPos.z) * smoothstep(1.52, 1.59, vHeadRestPos.y);
+        float scalpZone = clamp(max(topCrownMask, backSideMask), 0.0, 1.0);
+        if (scalpZone > 0.005) {
+          float skinWarmth = diffuseColor.r - diffuseColor.b;
+          float nonSkinMask = smoothstep(0.105, 0.035, skinWarmth);
+          float darkHairLuma = smoothstep(0.56, 0.24, diffuseColor.g);
+          float hairWeight = scalpZone * nonSkinMask * darkHairLuma;
+          float darkenFactor = clamp(1.0 - uHairDarkness, 0.06, 1.0);
+          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * darkenFactor, hairWeight);
         }`
       );
   };
-  mat.customProgramCacheKey = () => 'jarvis-black-hair-uv-v3';
+  mat.customProgramCacheKey = () => 'jarvis-black-hair-3d-clean-v4';
   mat.needsUpdate = true;
 }
 
@@ -1200,18 +1222,28 @@ function applyOpenJacketToOutfitMaterial(mat, config = currentModelConfig) {
   const jacketCol = new THREE.Color(config.jacketColor || '#d6dde8');
   const lapelCol = new THREE.Color(config.lapelColor || '#ebf0f7');
   const innerCol = new THREE.Color(config.innerColor || '#090a0f');
+  const backCol = new THREE.Color(config.backColor || config.jacketColor || '#cbd5e1');
+  const backAccentCol = new THREE.Color(config.backAccentColor || '#38bdf8');
+  const backDesignMap = { none: 0, arc: 1, stripes: 2, cyber: 3, crest: 4 };
+  const backDesignVal = backDesignMap[config.backDesign || 'arc'] ?? 1;
 
   if (mat.userData?.ganpatOutfitUniforms) {
     mat.userData.ganpatOutfitUniforms.uJacketColor.value.copy(jacketCol);
     mat.userData.ganpatOutfitUniforms.uLapelColor.value.copy(lapelCol);
     mat.userData.ganpatOutfitUniforms.uInnerColor.value.copy(innerCol);
+    mat.userData.ganpatOutfitUniforms.uBackColor.value.copy(backCol);
+    mat.userData.ganpatOutfitUniforms.uBackAccentColor.value.copy(backAccentCol);
+    mat.userData.ganpatOutfitUniforms.uBackDesign.value = backDesignVal;
     return;
   }
 
   const uniforms = {
     uJacketColor: { value: jacketCol },
     uLapelColor: { value: lapelCol },
-    uInnerColor: { value: innerCol }
+    uInnerColor: { value: innerCol },
+    uBackColor: { value: backCol },
+    uBackAccentColor: { value: backAccentCol },
+    uBackDesign: { value: backDesignVal }
   };
   mat.userData = mat.userData || {};
   mat.userData.ganpatOutfitUniforms = uniforms;
@@ -1220,6 +1252,9 @@ function applyOpenJacketToOutfitMaterial(mat, config = currentModelConfig) {
     shader.uniforms.uJacketColor = uniforms.uJacketColor;
     shader.uniforms.uLapelColor = uniforms.uLapelColor;
     shader.uniforms.uInnerColor = uniforms.uInnerColor;
+    shader.uniforms.uBackColor = uniforms.uBackColor;
+    shader.uniforms.uBackAccentColor = uniforms.uBackAccentColor;
+    shader.uniforms.uBackDesign = uniforms.uBackDesign;
 
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -1234,12 +1269,12 @@ function applyOpenJacketToOutfitMaterial(mat, config = currentModelConfig) {
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <common>',
-        '#include <common>\nuniform vec3 uJacketColor;\nuniform vec3 uLapelColor;\nuniform vec3 uInnerColor;\nvarying vec3 vJacketRestPos;'
+        '#include <common>\nuniform vec3 uJacketColor;\nuniform vec3 uLapelColor;\nuniform vec3 uInnerColor;\nuniform vec3 uBackColor;\nuniform vec3 uBackAccentColor;\nuniform float uBackDesign;\nvarying vec3 vJacketRestPos;'
       )
       .replace(
         '#include <map_fragment>',
         `#include <map_fragment>
-        // Contoured open jacket with customizable inner tee & lapel colors
+        // Contoured front open jacket + full customizable back graphics
         float yNorm = clamp((vJacketRestPos.y - 1.15) / 0.34, 0.0, 1.0);
         float openHalfW = mix(0.044, 0.082, smoothstep(0.0, 0.95, yNorm));
         float lapelW = mix(0.010, 0.044, smoothstep(0.15, 0.95, yNorm));
@@ -1257,12 +1292,49 @@ function applyOpenJacketToOutfitMaterial(mat, config = currentModelConfig) {
           diffuseColor.rgb = uJacketColor * 0.52;
         } else if (onLapel) {
           diffuseColor.rgb = uLapelColor;
-        } else {
+        } else if (isFront) {
           diffuseColor.rgb = uJacketColor;
+        } else {
+          // Customizable Backside
+          vec3 backBase = uBackColor;
+          bool inBackTorso = (vJacketRestPos.z < -0.025) && (absX < 0.165) && (vJacketRestPos.y > 1.02) && (vJacketRestPos.y < 1.50);
+          float accentMask = 0.0;
+          if (inBackTorso) {
+            float bx = vJacketRestPos.x;
+            float by = vJacketRestPos.y - 1.31;
+            float r = length(vec2(bx, by));
+            if (uBackDesign > 0.5 && uBackDesign < 1.5) {
+              // 1: Arc Core Reactor Ring
+              float ring1 = smoothstep(0.008, 0.002, abs(r - 0.068));
+              float ring2 = smoothstep(0.006, 0.002, abs(r - 0.036));
+              float coreDot = smoothstep(0.016, 0.008, r);
+              accentMask = max(max(ring1, ring2), coreDot);
+            } else if (uBackDesign >= 1.5 && uBackDesign < 2.5) {
+              // 2: Racing Stripes
+              float twinSpine = smoothstep(0.009, 0.003, abs(absX - 0.024)) * step(-0.22, by) * step(by, 0.16);
+              float shoulderBar = smoothstep(0.010, 0.004, abs(by - 0.115)) * step(absX, 0.14);
+              accentMask = max(twinSpine, shoulderBar);
+            } else if (uBackDesign >= 2.5 && uBackDesign < 3.5) {
+              // 3: Cyber Chevron Wings
+              float v1 = smoothstep(0.008, 0.003, abs(by + 0.03 - absX * 0.85)) * step(absX, 0.12);
+              float v2 = smoothstep(0.008, 0.003, abs(by - 0.045 - absX * 0.85)) * step(absX, 0.13);
+              accentMask = max(v1, v2);
+            } else if (uBackDesign >= 3.5) {
+              // 4: Diamond Crest
+              float d = abs(bx) + abs(by);
+              float outerD = smoothstep(0.008, 0.002, abs(d - 0.082));
+              float innerD = smoothstep(0.024, 0.016, d);
+              accentMask = max(outerD, innerD);
+            }
+          }
+          // Subtle back collar piping
+          bool onBackCollar = (vJacketRestPos.z < -0.02) && (absX < 0.095) && (vJacketRestPos.y > 1.475);
+          if (onBackCollar) accentMask = max(accentMask, 0.55);
+          diffuseColor.rgb = mix(backBase, uBackAccentColor, clamp(accentMask, 0.0, 1.0));
         }`
       );
   };
-  mat.customProgramCacheKey = () => 'ganpat-custom-jacket-v2';
+  mat.customProgramCacheKey = () => 'ganpat-custom-jacket-back-v3';
   mat.needsUpdate = true;
 }
 
@@ -1290,43 +1362,72 @@ function attachNecklaceToNeck(config = currentModelConfig) {
 
   const chainMat = new THREE.MeshStandardMaterial({
     color: new THREE.Color(config.chainColor || '#f1f5f9'),
-    roughness: 0.16,
-    metalness: 0.94
+    roughness: 0.14,
+    metalness: 0.96
   });
   const accentMat = new THREE.MeshStandardMaterial({
     color: new THREE.Color(config.pendantColor || '#fbbf24'),
-    roughness: 0.18,
-    metalness: 0.92
+    roughness: 0.16,
+    metalness: 0.94
   });
 
-  // Single continuous low-draw-call metallic neck chain hugging neck & dipping over black inner tee
-  const curvePoints = [];
-  const sampleCount = 24;
-  const rx = 0.068;
-  const rz = 0.066;
-  for (let i = 0; i < sampleCount; i += 1) {
-    const theta = (i / sampleCount) * Math.PI * 2;
-    const frontFactor = Math.max(0, Math.sin(theta));
-    const lx = neckLocal.x + Math.cos(theta) * rx;
-    const lz = neckLocal.z + 0.022 + Math.sin(theta) * rz + frontFactor * 0.012;
-    const ly = neckLocal.y - 0.024 - frontFactor * 0.036;
-    curvePoints.push(new THREE.Vector3(lx, ly, lz));
+  const makeStrand = ({ rx, rz, dropY, frontZ, tubeR, addBeads = false, beadR = 0.0048 }) => {
+    const pts = [];
+    const sampleCount = 28;
+    for (let i = 0; i < sampleCount; i += 1) {
+      const theta = (i / sampleCount) * Math.PI * 2;
+      const frontFactor = Math.max(0, Math.sin(theta));
+      const lx = neckLocal.x + Math.cos(theta) * rx;
+      const lz = neckLocal.z + 0.021 + Math.sin(theta) * rz + frontFactor * frontZ;
+      const ly = neckLocal.y - 0.014 - frontFactor * dropY;
+      pts.push(new THREE.Vector3(lx, ly, lz));
+    }
+    const curve = new THREE.CatmullRomCurve3(pts, true);
+    const mesh = new THREE.Mesh(new THREE.TubeGeometry(curve, 44, tubeR, 8, true), chainMat);
+    chainGroup.add(mesh);
+
+    if (addBeads) {
+      const linkCount = 13;
+      const linkGeo = new THREE.SphereGeometry(beadR, 8, 8);
+      for (let i = 0; i < linkCount; i += 1) {
+        const tFrac = 0.08 + (i / (linkCount - 1)) * 0.34;
+        const pos = curve.getPointAt(tFrac);
+        const bead = new THREE.Mesh(linkGeo, i % 3 === 1 ? accentMat : chainMat);
+        bead.position.copy(pos);
+        bead.scale.set(1.25, 0.9, 1.0);
+        chainGroup.add(bead);
+      }
+    }
+  };
+
+  const style = config.chainStyle || 'layered';
+  if (style === 'single') {
+    makeStrand({ rx: 0.068, rz: 0.066, dropY: 0.038, frontZ: 0.012, tubeR: 0.0038, addBeads: false });
+    const pendant = new THREE.Mesh(new THREE.CylinderGeometry(0.0085, 0.0085, 0.0032, 16), accentMat);
+    pendant.rotation.x = Math.PI * 0.5 - 0.25;
+    pendant.position.set(neckLocal.x, neckLocal.y - 0.056, neckLocal.z + 0.101);
+    chainGroup.add(pendant);
+  } else if (style === 'cuban') {
+    makeStrand({ rx: 0.064, rz: 0.063, dropY: 0.024, frontZ: 0.010, tubeR: 0.0055, addBeads: true, beadR: 0.0066 });
+    makeStrand({ rx: 0.072, rz: 0.068, dropY: 0.048, frontZ: 0.014, tubeR: 0.0062, addBeads: true, beadR: 0.0072 });
+    const pendant = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.018, 0.0045), accentMat);
+    pendant.rotation.x = -0.25;
+    pendant.rotation.z = Math.PI * 0.25;
+    pendant.position.set(neckLocal.x, neckLocal.y - 0.066, neckLocal.z + 0.106);
+    chainGroup.add(pendant);
+  } else {
+    // Rich 4-chain layered bunch around neck & chest
+    makeStrand({ rx: 0.062, rz: 0.061, dropY: 0.018, frontZ: 0.008, tubeR: 0.0038, addBeads: false });
+    makeStrand({ rx: 0.067, rz: 0.065, dropY: 0.034, frontZ: 0.011, tubeR: 0.0046, addBeads: true, beadR: 0.0054 });
+    makeStrand({ rx: 0.072, rz: 0.068, dropY: 0.052, frontZ: 0.014, tubeR: 0.0040, addBeads: false });
+    makeStrand({ rx: 0.077, rz: 0.070, dropY: 0.070, frontZ: 0.016, tubeR: 0.0034, addBeads: true, beadR: 0.0044 });
+
+    const pendant = new THREE.Mesh(new THREE.CylinderGeometry(0.0095, 0.0095, 0.0036, 16), accentMat);
+    pendant.rotation.x = Math.PI * 0.5 - 0.25;
+    pendant.position.set(neckLocal.x, neckLocal.y - 0.070, neckLocal.z + 0.105);
+    chainGroup.add(pendant);
   }
-  const chainCurve = new THREE.CatmullRomCurve3(curvePoints, true);
-  const chainMesh = new THREE.Mesh(
-    new THREE.TubeGeometry(chainCurve, 44, 0.0038, 8, true),
-    chainMat
-  );
 
-  // Front chain pendant clasp sitting cleanly outside the black t-shirt collar
-  const pendant = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.0085, 0.0085, 0.0032, 16),
-    accentMat
-  );
-  pendant.rotation.x = Math.PI * 0.5 - 0.25;
-  pendant.position.set(neckLocal.x, neckLocal.y - 0.068, neckLocal.z + 0.104);
-
-  chainGroup.add(chainMesh, pendant);
   spine2.add(chainGroup);
 }
 
@@ -1336,6 +1437,12 @@ function applyModelCustomization(config = {}) {
   if (typeof config.showRgbAura === 'boolean') {
     setRgbEnabled(config.showRgbAura, false);
   }
+  if (currentModelConfig.searchBarTheme) {
+    appEl.dataset.searchTheme = currentModelConfig.searchBarTheme;
+  }
+
+  const yawDeg = Number(currentModelConfig.viewAngle ?? 0);
+  targetArmatureYawRad = (yawDeg * Math.PI) / 180;
 
   for (const mat of avatarHeadMaterials) {
     applyBlackHairToHeadMaterial(mat, currentModelConfig);
@@ -1374,70 +1481,138 @@ function applyModelCustomization(config = {}) {
 function registerCustomGestures() {
   if (!head?.gestureTemplates || !head?.animMoods) return;
 
+  const openLeftFingers = {
+    'LeftHandThumb1.rotation': { x: 0.45, y: -0.25, z: 0.48 },
+    'LeftHandThumb2.rotation': { x: -0.08, y: 0, z: -0.18 },
+    'LeftHandThumb3.rotation': { x: 0, y: 0, z: 0 },
+    'LeftHandIndex1.rotation': { x: 0.08, y: -0.02, z: -0.06 },
+    'LeftHandIndex2.rotation': { x: 0.15, y: 0, z: -0.04 },
+    'LeftHandIndex3.rotation': { x: 0.05, y: 0, z: 0 },
+    'LeftHandMiddle1.rotation': { x: 0.08, y: -0.06, z: -0.05 },
+    'LeftHandMiddle2.rotation': { x: 0.16, y: 0, z: -0.04 },
+    'LeftHandMiddle3.rotation': { x: 0.05, y: 0, z: 0 },
+    'LeftHandRing1.rotation': { x: 0.12, y: -0.12, z: -0.08 },
+    'LeftHandRing2.rotation': { x: 0.18, y: 0, z: -0.05 },
+    'LeftHandRing3.rotation': { x: 0.05, y: 0, z: 0 },
+    'LeftHandPinky1.rotation': { x: 0.16, y: -0.18, z: -0.12 },
+    'LeftHandPinky2.rotation': { x: 0.18, y: 0, z: -0.05 },
+    'LeftHandPinky3.rotation': { x: 0.05, y: 0, z: 0 }
+  };
+
+  const openRightFingers = {
+    'RightHandThumb1.rotation': { x: 0.45, y: 0.25, z: -0.48 },
+    'RightHandThumb2.rotation': { x: -0.08, y: 0, z: 0.18 },
+    'RightHandThumb3.rotation': { x: 0, y: 0, z: 0 },
+    'RightHandIndex1.rotation': { x: 0.08, y: 0.02, z: 0.06 },
+    'RightHandIndex2.rotation': { x: 0.15, y: 0, z: 0.04 },
+    'RightHandIndex3.rotation': { x: 0.05, y: 0, z: 0 },
+    'RightHandMiddle1.rotation': { x: 0.08, y: 0.06, z: 0.05 },
+    'RightHandMiddle2.rotation': { x: 0.16, y: 0, z: 0.04 },
+    'RightHandMiddle3.rotation': { x: 0.05, y: 0, z: 0 },
+    'RightHandRing1.rotation': { x: 0.12, y: 0.12, z: 0.08 },
+    'RightHandRing2.rotation': { x: 0.18, y: 0, z: 0.05 },
+    'RightHandRing3.rotation': { x: 0.05, y: 0, z: 0 },
+    'RightHandPinky1.rotation': { x: 0.16, y: 0.18, z: 0.12 },
+    'RightHandPinky2.rotation': { x: 0.18, y: 0, z: 0.05 },
+    'RightHandPinky3.rotation': { x: 0.05, y: 0, z: 0 }
+  };
+
+  const curledRightFingers = {
+    'RightHandThumb1.rotation': { x: 0.36, y: 0.12, z: -0.58 },
+    'RightHandThumb2.rotation': { x: 0.05, y: 0.12, z: 0.18 },
+    'RightHandThumb3.rotation': { x: 0, y: 0, z: 0 },
+    'RightHandIndex1.rotation': { x: 1.35, y: 0.08, z: 0.12 },
+    'RightHandIndex2.rotation': { x: 1.55, y: 0.1, z: 0.08 },
+    'RightHandIndex3.rotation': { x: 0.45, y: 0, z: 0 },
+    'RightHandMiddle1.rotation': { x: 1.4, y: 0.08, z: 0.1 },
+    'RightHandMiddle2.rotation': { x: 1.55, y: 0.1, z: 0.08 },
+    'RightHandMiddle3.rotation': { x: 0.45, y: 0, z: 0 },
+    'RightHandRing1.rotation': { x: 1.48, y: 0.1, z: 0.06 },
+    'RightHandRing2.rotation': { x: 1.55, y: 0.1, z: 0.08 },
+    'RightHandRing3.rotation': { x: 0.45, y: 0, z: 0 },
+    'RightHandPinky1.rotation': { x: 1.52, y: 0.12, z: 0.04 },
+    'RightHandPinky2.rotation': { x: 1.45, y: 0.08, z: 0.08 },
+    'RightHandPinky3.rotation': { x: 0.45, y: 0, z: 0 }
+  };
+
   head.gestureTemplates.frustrated = {
-    'Neck.rotation': { x: 0.08, y: [-0.22, 0.22, 1, 2], z: [-0.12, 0.12, 1, 2] },
-    'Head.rotation': { x: 0.10, y: [-0.28, 0.28, 1, 2], z: [-0.14, 0.14, 1, 2] },
-    'LeftShoulder.rotation': { x: 1.55, y: 0.12, z: -1.48 },
-    'LeftArm.rotation': { x: 1.25, y: 0.45, z: [0.65, 0.85, 1, 2] },
-    'LeftForeArm.rotation': { x: -0.35, y: 0.15, z: [1.75, 2.05, 1, 2] },
-    'LeftHand.rotation': { x: -0.3, y: -0.35, z: 0.1 },
-    'RightShoulder.rotation': { x: 1.55, y: -0.12, z: 1.48 },
-    'RightArm.rotation': { x: 1.25, y: -0.45, z: [-0.85, -0.65, 1, 2] },
-    'RightForeArm.rotation': { x: -0.35, y: -0.15, z: [-2.05, -1.75, 1, 2] },
-    'RightHand.rotation': { x: -0.3, y: 0.35, z: -0.1 }
+    'Neck.rotation': { x: 0.08, y: [-0.20, 0.20, 1, 2], z: [-0.10, 0.10, 1, 2] },
+    'Head.rotation': { x: 0.10, y: [-0.26, 0.26, 1, 2], z: [-0.12, 0.12, 1, 2] },
+    'LeftShoulder.rotation': { x: 1.55, y: 0.14, z: -1.48 },
+    'LeftArm.rotation': { x: 1.28, y: 0.42, z: [0.68, 0.88, 1, 2] },
+    'LeftForeArm.rotation': { x: -0.35, y: 0.15, z: [1.72, 1.98, 1, 2] },
+    'LeftHand.rotation': { x: -0.32, y: -0.35, z: 0.08 },
+    ...openLeftFingers,
+    'RightShoulder.rotation': { x: 1.55, y: -0.14, z: 1.48 },
+    'RightArm.rotation': { x: 1.28, y: -0.42, z: [-0.88, -0.68, 1, 2] },
+    'RightForeArm.rotation': { x: -0.35, y: -0.15, z: [-1.98, -1.72, 1, 2] },
+    'RightHand.rotation': { x: -0.32, y: 0.35, z: -0.08 },
+    ...curledRightFingers
   };
 
   head.gestureTemplates.sleepy = {
     'Neck.rotation': { x: 0.22, y: [-0.06, 0.06, 1, 2], z: [0.10, 0.18, 1, 2] },
-    'Head.rotation': { x: [0.24, 0.38, 1, 2], y: [-0.08, 0.08, 1, 2], z: [0.16, 0.28, 1, 2] },
+    'Head.rotation': { x: [0.24, 0.36, 1, 2], y: [-0.08, 0.08, 1, 2], z: [0.16, 0.26, 1, 2] },
     'LeftShoulder.rotation': { x: 1.72, y: -0.05, z: -1.78 },
     'RightShoulder.rotation': { x: 1.58, y: 0.12, z: 1.62 },
     'RightArm.rotation': { x: 1.22, y: -0.32, z: -0.68 },
     'RightForeArm.rotation': { x: -0.45, y: -0.25, z: [-1.72, -1.92, 1, 2] },
-    'RightHand.rotation': { x: -0.25, y: 0.22, z: 0.15 }
+    'RightHand.rotation': { x: -0.25, y: 0.22, z: 0.15 },
+    ...openRightFingers
   };
 
   head.gestureTemplates.hungry = {
     'Neck.rotation': { x: 0.06, y: [-0.12, 0.12, 1, 2], z: -0.05 },
     'Head.rotation': { x: [-0.06, 0.10, 1, 2], y: [-0.14, 0.14, 1, 2], z: -0.08 },
-    'LeftShoulder.rotation': { x: 1.68, y: 0.05, z: -1.62 },
-    'LeftArm.rotation': { x: 0.85, y: 0.42, z: 0.55 },
+    'LeftShoulder.rotation': { x: 1.66, y: 0.06, z: -1.60 },
+    'LeftArm.rotation': { x: 0.88, y: 0.42, z: 0.55 },
     'LeftForeArm.rotation': { x: -0.25, y: 0.35, z: [1.35, 1.65, 1, 2] },
     'LeftHand.rotation': { x: 0.18, y: 0.25, z: [-0.18, 0.18, 1, 2] },
+    ...openLeftFingers,
     'RightShoulder.rotation': { x: 1.56, y: 0.14, z: 1.56 },
     'RightArm.rotation': { x: 1.28, y: -0.35, z: -0.65 },
     'RightForeArm.rotation': { x: -0.52, y: -0.22, z: [-1.62, -1.96, 1, 2] },
-    'RightHand.rotation': { x: -0.45, y: 0.15, z: -0.1 }
+    'RightHand.rotation': { x: -0.45, y: 0.15, z: -0.1 },
+    ...openRightFingers
   };
 
   head.gestureTemplates.pointing = {
-    'Neck.rotation': { x: 0.02, y: 0.14, z: -0.04 },
-    'Head.rotation': { x: 0.03, y: 0.18, z: -0.05 },
-    'LeftShoulder.rotation': { x: 1.54, y: 0.24, z: -1.44 },
-    'LeftArm.rotation': { x: 1.48, y: -0.38, z: 0.92 },
-    'LeftForeArm.rotation': { x: -0.38, y: -0.1, z: 0.78 },
-    'LeftHand.rotation': { x: -0.25, y: -0.45, z: -0.15 },
-    'LeftHandIndex1.rotation': { x: 0.04, y: -0.04, z: 0.12 },
-    'LeftHandIndex2.rotation': { x: 0.08, y: -0.02, z: 0 },
-    'LeftHandMiddle1.rotation': { x: 1.42, y: 0.05, z: 0.02 },
-    'LeftHandMiddle2.rotation': { x: 1.55, y: 0.05, z: 0.06 },
-    'LeftHandRing1.rotation': { x: 1.5, y: -0.06, z: 0.05 },
-    'LeftHandRing2.rotation': { x: 1.4, y: 0.04, z: 0.05 },
-    'LeftHandPinky1.rotation': { x: 1.62, y: -0.16, z: 0.03 },
-    'LeftHandPinky2.rotation': { x: 1.32, y: 0.06, z: 0.08 }
+    'Neck.rotation': { x: 0.02, y: 0.10, z: -0.03 },
+    'Head.rotation': { x: 0.02, y: 0.14, z: -0.04 },
+    'LeftShoulder.rotation': { x: 1.56, y: 0.24, z: -1.42 },
+    'LeftArm.rotation': { x: 1.48, y: -0.45, z: 0.98 },
+    'LeftForeArm.rotation': { x: -0.55, y: -0.12, z: 1.25 },
+    'LeftHand.rotation': { x: -0.28, y: -0.48, z: -0.18 },
+    'LeftHandThumb1.rotation': { x: 0.58, y: 0.22, z: 0.36 },
+    'LeftHandThumb2.rotation': { x: -0.03, y: -0.04, z: -0.65 },
+    'LeftHandThumb3.rotation': { x: 0, y: 0, z: 0 },
+    'LeftHandIndex1.rotation': { x: -0.02, y: -0.08, z: 0.18 },
+    'LeftHandIndex2.rotation': { x: 0.12, y: -0.05, z: -0.12 },
+    'LeftHandIndex3.rotation': { x: 0, y: 0, z: 0 },
+    'LeftHandMiddle1.rotation': { x: 1.45, y: 0.07, z: 0.02 },
+    'LeftHandMiddle2.rotation': { x: 1.58, y: 0.06, z: 0.07 },
+    'LeftHandMiddle3.rotation': { x: 0.4, y: 0, z: 0 },
+    'LeftHandRing1.rotation': { x: 1.52, y: -0.07, z: 0.05 },
+    'LeftHandRing2.rotation': { x: 1.38, y: 0.04, z: 0.05 },
+    'LeftHandRing3.rotation': { x: 0.4, y: 0, z: 0 },
+    'LeftHandPinky1.rotation': { x: 1.65, y: -0.20, z: 0.03 },
+    'LeftHandPinky2.rotation': { x: 1.30, y: 0.07, z: 0.08 },
+    'LeftHandPinky3.rotation': { x: 0.4, y: 0, z: 0 }
   };
 
   head.gestureTemplates.reading = {
     'Neck.rotation': { x: 0.14, y: [-0.08, 0.08, 1, 2], z: 0 },
-    'Head.rotation': { x: [0.16, 0.22, 1, 2], y: [-0.1, 0.1, 1, 2], z: 0 },
-    'LeftShoulder.rotation': { x: 1.62, y: 0.08, z: -1.58 },
-    'LeftArm.rotation': { x: 1.18, y: 0.36, z: 0.72 },
-    'LeftForeArm.rotation': { x: -0.22, y: 0.22, z: 1.66 },
-    'LeftHand.rotation': { x: -0.35, y: 0.42, z: 0.12 },
-    'RightShoulder.rotation': { x: 1.62, y: -0.08, z: 1.58 },
-    'RightArm.rotation': { x: 1.18, y: -0.36, z: -0.72 },
-    'RightForeArm.rotation': { x: -0.22, y: -0.22, z: -1.66 },
-    'RightHand.rotation': { x: -0.35, y: -0.42, z: -0.12 }
+    'Head.rotation': { x: [0.16, 0.22, 1, 2], y: [-0.10, 0.10, 1, 2], z: 0 },
+    'LeftShoulder.rotation': { x: 1.62, y: 0.08, z: -1.56 },
+    'LeftArm.rotation': { x: 1.15, y: 0.34, z: 0.72 },
+    'LeftForeArm.rotation': { x: -0.22, y: 0.22, z: 1.68 },
+    'LeftHand.rotation': { x: -0.36, y: 0.45, z: 0.12 },
+    ...openLeftFingers,
+    'RightShoulder.rotation': { x: 1.62, y: -0.08, z: 1.56 },
+    'RightArm.rotation': { x: 1.15, y: -0.34, z: -0.72 },
+    'RightForeArm.rotation': { x: -0.22, y: -0.22, z: -1.68 },
+    'RightHand.rotation': { x: -0.36, y: -0.45, z: -0.12 },
+    ...openRightFingers
   };
 
   head.gestureTemplates.typing = {
@@ -1447,14 +1622,16 @@ function registerCustomGestures() {
     'LeftArm.rotation': { x: 1.12, y: 0.28, z: 0.56 },
     'LeftForeArm.rotation': { x: -0.18, y: 0.1, z: 1.54 },
     'LeftHand.rotation': { x: [-0.32, -0.12, 1, 2], y: -0.08, z: 0.12 },
-    'LeftHandIndex1.rotation': { x: [0.15, 0.58, 1, 2], y: 0, z: 0 },
-    'LeftHandMiddle1.rotation': { x: [0.55, 0.15, 1, 2], y: 0, z: 0 },
+    ...openLeftFingers,
+    'LeftHandIndex1.rotation': { x: [0.15, 0.65, 1, 2], y: 0, z: 0 },
+    'LeftHandMiddle1.rotation': { x: [0.62, 0.15, 1, 2], y: 0, z: 0 },
     'RightShoulder.rotation': { x: 1.64, y: -0.06, z: 1.56 },
     'RightArm.rotation': { x: 1.12, y: -0.28, z: -0.56 },
     'RightForeArm.rotation': { x: -0.18, y: -0.1, z: -1.54 },
     'RightHand.rotation': { x: [-0.12, -0.32, 1, 2], y: 0.08, z: -0.12 },
-    'RightHandIndex1.rotation': { x: [0.58, 0.15, 1, 2], y: 0, z: 0 },
-    'RightHandMiddle1.rotation': { x: [0.15, 0.55, 1, 2], y: 0, z: 0 }
+    ...openRightFingers,
+    'RightHandIndex1.rotation': { x: [0.65, 0.15, 1, 2], y: 0, z: 0 },
+    'RightHandMiddle1.rotation': { x: [0.15, 0.62, 1, 2], y: 0, z: 0 }
   };
 
   head.gestureTemplates.sleeping = {
@@ -1465,7 +1642,8 @@ function registerCustomGestures() {
     'RightShoulder.rotation': { x: 1.56, y: 0.10, z: 1.52 },
     'RightArm.rotation': { x: 1.38, y: -0.36, z: -0.78 },
     'RightForeArm.rotation': { x: -0.45, y: -0.22, z: -2.02 },
-    'RightHand.rotation': { x: -0.30, y: 0.22, z: 0.14 }
+    'RightHand.rotation': { x: -0.30, y: 0.22, z: 0.14 },
+    ...openRightFingers
   };
 
   const baseNeutral = head.animMoods.neutral;
@@ -1534,6 +1712,16 @@ async function initAvatar() {
         }
         const pulse = isSpeaking ? 1.05 + Math.sin(now * 0.01) * 0.05 : 1.0;
         arcReactorGroup.scale.setScalar(pulse);
+      }
+
+      if (head?.armature) {
+        if (currentModelConfig.autoRotate) {
+          autoSpinYawRad = (autoSpinYawRad + step * 0.72) % (Math.PI * 2);
+          head.armature.rotation.y = autoSpinYawRad;
+        } else {
+          autoSpinYawRad = targetArmatureYawRad;
+          head.armature.rotation.y += (targetArmatureYawRad - head.armature.rotation.y) * Math.min(1, step * 8.0);
+        }
       }
 
       if (head?.armature && depthPhase !== 'idle') {
@@ -2214,12 +2402,41 @@ const geminiClient = new GeminiLiveClient({
   },
   onUserTranscript: (chunkText) => {
     userSpeechBuffer += ` ${chunkText}`;
+    const cleanVoice = userSpeechBuffer.replace(/\s+/g, ' ').trim();
+    if (cleanVoice && document.activeElement !== chatInput) {
+      chatInput.value = cleanVoice;
+      isVoicePreviewInInput = true;
+      chatForm.classList.add('has-voice-echo');
+    }
+    renderChatDrawer();
+    if (voiceCommitTimer) clearTimeout(voiceCommitTimer);
+    voiceCommitTimer = window.setTimeout(() => {
+      voiceCommitTimer = null;
+      if (userSpeechBuffer.trim()) {
+        appendChatMemory('user', userSpeechBuffer);
+        userSpeechBuffer = '';
+        if (isVoicePreviewInInput) {
+          chatInput.value = '';
+          isVoicePreviewInInput = false;
+          chatForm.classList.remove('has-voice-echo');
+        }
+      }
+    }, 950);
   },
   onTranscript: (chunkText) => {
     appEl.classList.remove('is-listening');
+    if (voiceCommitTimer) {
+      clearTimeout(voiceCommitTimer);
+      voiceCommitTimer = null;
+    }
     if (userSpeechBuffer.trim()) {
       appendChatMemory('user', userSpeechBuffer);
       userSpeechBuffer = '';
+      if (isVoicePreviewInInput) {
+        chatInput.value = '';
+        isVoicePreviewInInput = false;
+        chatForm.classList.remove('has-voice-echo');
+      }
     }
     turnTranscriptBuffer += ` ${chunkText}`;
     renderChatDrawer();
@@ -2633,18 +2850,8 @@ async function handleChatSubmit(event) {
   const text = chatInput.value.trim();
   if (!text) return;
 
-  if (!isConnected) {
-    const savedKey = (localStorage.getItem(API_KEY_STORAGE_KEY) || '').trim();
-    if (!savedKey) {
-      openApiModal();
-      showToast('Enter your Gemini API key first.');
-      return;
-    }
-    if (!isConnecting) {
-      await handleConnectToggle();
-    }
-    if (!isConnected) return;
-  }
+  isVoicePreviewInInput = false;
+  chatForm.classList.remove('has-voice-echo');
 
   // Interrupt current speech if user sends a new typed prompt
   if (isSpeaking && head?.isStreaming) {
@@ -2653,17 +2860,39 @@ async function handleChatSubmit(event) {
     head.streamInterrupt();
   }
 
+  chatPromptHistory.push(text);
+  if (chatPromptHistory.length > 30) chatPromptHistory.shift();
+  chatHistoryCursor = -1;
+  appendChatMemory('user', text);
+  chatInput.value = '';
+  chatForm.classList.remove('has-text');
+  setChatDrawerOpen(true);
+
+  if (!isConnected) {
+    const savedKey = (localStorage.getItem(API_KEY_STORAGE_KEY) || '').trim();
+    if (!savedKey) {
+      openApiModal();
+      showToast('Enter your Gemini API key first.');
+      return;
+    }
+    const queued = geminiClient.sendText(text);
+    if (!isConnecting) {
+      handleConnectToggle();
+    }
+    showToast('Connecting and sending your message...', 2400, true);
+    showThinkingEmoji(5000);
+    if (queued === false) {
+      // Queue directly right after connect starts
+      geminiClient.pendingTextQueue.push(text);
+    }
+    return;
+  }
+
   const sent = geminiClient.sendText(text);
   if (sent) {
-    chatPromptHistory.push(text);
-    if (chatPromptHistory.length > 30) chatPromptHistory.shift();
-    chatHistoryCursor = -1;
-    appendChatMemory('user', text);
-    chatInput.value = '';
-    chatForm.classList.remove('has-text');
     showThinkingEmoji(5000);
   } else {
-    showToast('Still connecting... try sending again in a moment.');
+    showToast('Could not send message. Checking connection...');
   }
 }
 
@@ -3006,7 +3235,13 @@ function registerEventListeners() {
   });
 
   chatForm.addEventListener('submit', handleChatSubmit);
+  btnSendChat?.addEventListener('pointerdown', (event) => {
+    event.stopPropagation();
+    setMousePassThrough(false);
+  });
   chatInput.addEventListener('input', () => {
+    isVoicePreviewInInput = false;
+    chatForm.classList.remove('has-voice-echo');
     chatForm.classList.toggle('has-text', chatInput.value.trim().length > 0);
   });
 
@@ -3093,16 +3328,32 @@ function registerEventListeners() {
     }
   });
 
-  apiForm.addEventListener('submit', (event) => {
+  apiForm.addEventListener('submit', async (event) => {
     event.preventDefault();
     const key = apiKeyInput.value.trim();
+    const prevKey = (localStorage.getItem(API_KEY_STORAGE_KEY) || '').trim();
+    if (key) {
+      localStorage.setItem(API_KEY_STORAGE_KEY, key);
+      localStorage.removeItem('ganpat_live_model_v1');
+    }
+    closeApiModal();
     if (!key) {
-      showToast('Please enter an API key.');
+      showToast('Settings updated.', 2000, true);
       return;
     }
-    localStorage.setItem(API_KEY_STORAGE_KEY, key);
-    closeApiModal();
-    showToast('API key saved.', 2500);
+
+    if (isConnected || isConnecting) {
+      if (key !== prevKey) {
+        await handleConnectToggle();
+        await handleConnectToggle();
+        showToast('Reconnected with updated API key!', 2600, true);
+      } else {
+        showToast('Settings saved.', 2000, true);
+      }
+    } else {
+      showToast('API key saved! Connecting Ganpat...', 2600, true);
+      await handleConnectToggle();
+    }
   });
 
   btnClearKey.addEventListener('click', () => {

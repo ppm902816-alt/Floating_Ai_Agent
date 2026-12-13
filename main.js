@@ -19,13 +19,20 @@ const DEFAULT_MODEL_CONFIG = {
   lapelColor: '#ebf0f7',
   innerColor: '#090a0f',
   pantsColor: '#1e293b',
+  backColor: '#cbd5e1',
+  backAccentColor: '#38bdf8',
+  backDesign: 'arc',
   skinTone: '#d89d76',
   hairDarkness: 0.86,
   showChain: true,
+  chainStyle: 'layered',
   chainColor: '#f1f5f9',
   pendantColor: '#fbbf24',
   showRgbAura: true,
   cameraDistance: 0.62,
+  viewAngle: 0,
+  autoRotate: false,
+  searchBarTheme: 'aurora',
   avatarMood: 'happy'
 };
 
@@ -46,6 +53,15 @@ function normalizeModelConfig(raw = {}) {
   const mood = ['happy', 'neutral', 'angry', 'sleepy', 'hungry'].includes(raw.avatarMood)
     ? raw.avatarMood
     : DEFAULT_MODEL_CONFIG.avatarMood;
+  const backDesign = ['none', 'arc', 'stripes', 'cyber', 'crest'].includes(raw.backDesign)
+    ? raw.backDesign
+    : DEFAULT_MODEL_CONFIG.backDesign;
+  const chainStyle = ['layered', 'cuban', 'single'].includes(raw.chainStyle)
+    ? raw.chainStyle
+    : DEFAULT_MODEL_CONFIG.chainStyle;
+  const searchBarTheme = ['aurora', 'cyber', 'midnight', 'sunset', 'emerald', 'gold'].includes(raw.searchBarTheme)
+    ? raw.searchBarTheme
+    : DEFAULT_MODEL_CONFIG.searchBarTheme;
 
   return {
     glassesShape: shape,
@@ -56,13 +72,20 @@ function normalizeModelConfig(raw = {}) {
     lapelColor: validHex(raw.lapelColor, DEFAULT_MODEL_CONFIG.lapelColor),
     innerColor: validHex(raw.innerColor, DEFAULT_MODEL_CONFIG.innerColor),
     pantsColor: validHex(raw.pantsColor, DEFAULT_MODEL_CONFIG.pantsColor),
+    backColor: validHex(raw.backColor, DEFAULT_MODEL_CONFIG.backColor),
+    backAccentColor: validHex(raw.backAccentColor, DEFAULT_MODEL_CONFIG.backAccentColor),
+    backDesign,
     skinTone: validHex(raw.skinTone, DEFAULT_MODEL_CONFIG.skinTone),
     hairDarkness: clampNum(raw.hairDarkness, 0, 0.95, DEFAULT_MODEL_CONFIG.hairDarkness),
     showChain: typeof raw.showChain === 'boolean' ? raw.showChain : DEFAULT_MODEL_CONFIG.showChain,
+    chainStyle,
     chainColor: validHex(raw.chainColor, DEFAULT_MODEL_CONFIG.chainColor),
     pendantColor: validHex(raw.pendantColor, DEFAULT_MODEL_CONFIG.pendantColor),
     showRgbAura: typeof raw.showRgbAura === 'boolean' ? raw.showRgbAura : DEFAULT_MODEL_CONFIG.showRgbAura,
     cameraDistance: clampNum(raw.cameraDistance, 0.4, 0.78, DEFAULT_MODEL_CONFIG.cameraDistance),
+    viewAngle: clampNum(raw.viewAngle, 0, 360, DEFAULT_MODEL_CONFIG.viewAngle),
+    autoRotate: typeof raw.autoRotate === 'boolean' ? raw.autoRotate : DEFAULT_MODEL_CONFIG.autoRotate,
+    searchBarTheme,
     avatarMood: mood
   };
 }
