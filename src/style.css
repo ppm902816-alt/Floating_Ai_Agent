@@ -718,58 +718,90 @@ body {
 }
 
 /* Search Bar Themes configurable from Model Studio */
-.app[data-search-theme='cyber'] .chat-bar {
-  background: linear-gradient(180deg, rgba(19, 14, 38, 0.86) 0%, rgba(14, 18, 42, 0.92) 60%, rgba(168, 85, 247, 0.58) 100%);
-  border-color: rgba(217, 70, 239, 0.48);
-  box-shadow: inset 0 1px 1px rgba(240, 171, 252, 0.25), inset 0 -4px 14px rgba(34, 211, 238, 0.48), 0 8px 26px rgba(192, 38, 211, 0.36);
+.app[data-search-theme='aurora'] .chat-bar,
+.app[data-search-theme='aurora'].is-speaking .chat-bar,
+.app[data-search-theme='aurora'] .chat-bar:focus-within {
+  background: linear-gradient(180deg, rgba(30, 36, 48, 0.8) 0%, rgba(17, 25, 42, 0.86) 56%, rgba(30, 64, 155, 0.78) 100%);
+  border-color: rgba(147, 197, 253, 0.42);
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.28), inset 0 -4px 14px rgba(224, 242, 254, 0.56), 0 8px 26px rgba(37, 99, 235, 0.36);
+}
+
+.app[data-search-theme='cyber'] .chat-bar,
+.app[data-search-theme='cyber'].is-speaking .chat-bar,
+.app[data-search-theme='cyber'] .chat-bar:focus-within {
+  background: linear-gradient(180deg, rgba(19, 14, 38, 0.88) 0%, rgba(14, 18, 42, 0.94) 60%, rgba(168, 85, 247, 0.65) 100%);
+  border-color: rgba(217, 70, 239, 0.62);
+  box-shadow: inset 0 1px 1px rgba(240, 171, 252, 0.28), inset 0 -4px 14px rgba(34, 211, 238, 0.54), 0 8px 26px rgba(192, 38, 211, 0.42);
 }
 .app[data-search-theme='cyber'] .bar-aurora {
   background:
-    radial-gradient(62% 72% at 32% 108%, rgba(34, 211, 238, 0.9) 0%, rgba(192, 38, 211, 0.52) 44%, transparent 78%),
-    radial-gradient(64% 68% at 78% 108%, rgba(244, 114, 182, 0.84) 0%, rgba(139, 92, 246, 0.5) 45%, transparent 78%);
+    radial-gradient(62% 72% at 32% 108%, rgba(34, 211, 238, 0.92) 0%, rgba(192, 38, 211, 0.56) 44%, transparent 78%),
+    radial-gradient(64% 68% at 78% 108%, rgba(244, 114, 182, 0.86) 0%, rgba(139, 92, 246, 0.52) 45%, transparent 78%);
 }
+.app[data-search-theme='cyber'] .bar-icon-btn { color: #f5d0fe; }
+.app[data-search-theme='cyber'] .chat-send-btn { background: linear-gradient(135deg, #d946ef, #22d3ee); }
+.app[data-search-theme='cyber'] .bar-home-handle { background: rgba(232, 121, 249, 0.72); }
 
-.app[data-search-theme='midnight'] .chat-bar {
-  background: linear-gradient(180deg, rgba(15, 17, 23, 0.92) 0%, rgba(9, 11, 16, 0.95) 100%);
-  border-color: rgba(148, 163, 184, 0.28);
-  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.14), inset 0 -3px 10px rgba(148, 163, 184, 0.22), 0 8px 24px rgba(0, 0, 0, 0.65);
+.app[data-search-theme='midnight'] .chat-bar,
+.app[data-search-theme='midnight'].is-speaking .chat-bar,
+.app[data-search-theme='midnight'] .chat-bar:focus-within {
+  background: linear-gradient(180deg, rgba(15, 17, 23, 0.94) 0%, rgba(9, 11, 16, 0.97) 100%);
+  border-color: rgba(148, 163, 184, 0.34);
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.14), inset 0 -3px 10px rgba(148, 163, 184, 0.24), 0 8px 24px rgba(0, 0, 0, 0.68);
 }
 .app[data-search-theme='midnight'] .bar-aurora {
-  background: radial-gradient(70% 70% at 50% 110%, rgba(226, 232, 240, 0.35) 0%, rgba(100, 116, 139, 0.16) 45%, transparent 78%);
+  background: radial-gradient(70% 70% at 50% 110%, rgba(226, 232, 240, 0.36) 0%, rgba(100, 116, 139, 0.18) 45%, transparent 78%);
 }
+.app[data-search-theme='midnight'] .bar-icon-btn { color: #cbd5e1; }
+.app[data-search-theme='midnight'] .chat-send-btn { background: linear-gradient(135deg, #475569, #94a3b8); }
 
-.app[data-search-theme='sunset'] .chat-bar {
-  background: linear-gradient(180deg, rgba(36, 18, 24, 0.84) 0%, rgba(28, 14, 22, 0.88) 55%, rgba(234, 88, 12, 0.68) 100%);
-  border-color: rgba(251, 146, 60, 0.44);
-  box-shadow: inset 0 1px 1px rgba(254, 215, 170, 0.24), inset 0 -4px 13px rgba(253, 186, 116, 0.52), 0 8px 26px rgba(234, 88, 12, 0.36);
+.app[data-search-theme='sunset'] .chat-bar,
+.app[data-search-theme='sunset'].is-speaking .chat-bar,
+.app[data-search-theme='sunset'] .chat-bar:focus-within {
+  background: linear-gradient(180deg, rgba(36, 18, 24, 0.86) 0%, rgba(28, 14, 22, 0.9) 55%, rgba(234, 88, 12, 0.72) 100%);
+  border-color: rgba(251, 146, 60, 0.56);
+  box-shadow: inset 0 1px 1px rgba(254, 215, 170, 0.28), inset 0 -4px 13px rgba(253, 186, 116, 0.56), 0 8px 26px rgba(234, 88, 12, 0.42);
 }
 .app[data-search-theme='sunset'] .bar-aurora {
   background:
-    radial-gradient(62% 72% at 34% 108%, rgba(254, 215, 170, 0.9) 0%, rgba(251, 146, 60, 0.6) 42%, transparent 78%),
-    radial-gradient(65% 68% at 78% 108%, rgba(251, 113, 133, 0.82) 0%, rgba(225, 29, 72, 0.48) 46%, transparent 78%);
+    radial-gradient(62% 72% at 34% 108%, rgba(254, 215, 170, 0.92) 0%, rgba(251, 146, 60, 0.62) 42%, transparent 78%),
+    radial-gradient(65% 68% at 78% 108%, rgba(251, 113, 133, 0.84) 0%, rgba(225, 29, 72, 0.5) 46%, transparent 78%);
 }
+.app[data-search-theme='sunset'] .bar-icon-btn { color: #fed7aa; }
+.app[data-search-theme='sunset'] .chat-send-btn { background: linear-gradient(135deg, #f97316, #fb7185); }
+.app[data-search-theme='sunset'] .bar-home-handle { background: rgba(251, 146, 60, 0.72); }
 
-.app[data-search-theme='emerald'] .chat-bar {
-  background: linear-gradient(180deg, rgba(10, 28, 24, 0.84) 0%, rgba(7, 22, 20, 0.9) 58%, rgba(16, 185, 129, 0.65) 100%);
-  border-color: rgba(52, 211, 153, 0.42);
-  box-shadow: inset 0 1px 1px rgba(167, 243, 208, 0.24), inset 0 -4px 13px rgba(110, 231, 183, 0.48), 0 8px 26px rgba(16, 185, 129, 0.34);
+.app[data-search-theme='emerald'] .chat-bar,
+.app[data-search-theme='emerald'].is-speaking .chat-bar,
+.app[data-search-theme='emerald'] .chat-bar:focus-within {
+  background: linear-gradient(180deg, rgba(10, 28, 24, 0.86) 0%, rgba(7, 22, 20, 0.92) 58%, rgba(16, 185, 129, 0.68) 100%);
+  border-color: rgba(52, 211, 153, 0.54);
+  box-shadow: inset 0 1px 1px rgba(167, 243, 208, 0.26), inset 0 -4px 13px rgba(110, 231, 183, 0.54), 0 8px 26px rgba(16, 185, 129, 0.4);
 }
 .app[data-search-theme='emerald'] .bar-aurora {
   background:
-    radial-gradient(62% 72% at 34% 108%, rgba(167, 243, 208, 0.88) 0%, rgba(52, 211, 153, 0.58) 42%, transparent 78%),
-    radial-gradient(65% 68% at 78% 108%, rgba(34, 211, 238, 0.78) 0%, rgba(20, 184, 166, 0.46) 46%, transparent 78%);
+    radial-gradient(62% 72% at 34% 108%, rgba(167, 243, 208, 0.9) 0%, rgba(52, 211, 153, 0.6) 42%, transparent 78%),
+    radial-gradient(65% 68% at 78% 108%, rgba(34, 211, 238, 0.8) 0%, rgba(20, 184, 166, 0.48) 46%, transparent 78%);
 }
+.app[data-search-theme='emerald'] .bar-icon-btn { color: #a7f3d0; }
+.app[data-search-theme='emerald'] .chat-send-btn { background: linear-gradient(135deg, #10b981, #22d3ee); }
+.app[data-search-theme='emerald'] .bar-home-handle { background: rgba(52, 211, 153, 0.72); }
 
-.app[data-search-theme='gold'] .chat-bar {
-  background: linear-gradient(180deg, rgba(28, 24, 14, 0.86) 0%, rgba(18, 15, 9, 0.92) 58%, rgba(217, 119, 6, 0.65) 100%);
-  border-color: rgba(251, 191, 36, 0.45);
-  box-shadow: inset 0 1px 1px rgba(254, 240, 138, 0.28), inset 0 -4px 13px rgba(253, 224, 71, 0.46), 0 8px 26px rgba(217, 119, 6, 0.34);
+.app[data-search-theme='gold'] .chat-bar,
+.app[data-search-theme='gold'].is-speaking .chat-bar,
+.app[data-search-theme='gold'] .chat-bar:focus-within {
+  background: linear-gradient(180deg, rgba(28, 24, 14, 0.88) 0%, rgba(18, 15, 9, 0.94) 58%, rgba(217, 119, 6, 0.68) 100%);
+  border-color: rgba(251, 191, 36, 0.58);
+  box-shadow: inset 0 1px 1px rgba(254, 240, 138, 0.3), inset 0 -4px 13px rgba(253, 224, 71, 0.52), 0 8px 26px rgba(217, 119, 6, 0.4);
 }
 .app[data-search-theme='gold'] .bar-aurora {
   background:
-    radial-gradient(62% 72% at 34% 108%, rgba(254, 249, 195, 0.9) 0%, rgba(251, 191, 36, 0.6) 42%, transparent 78%),
-    radial-gradient(65% 68% at 78% 108%, rgba(245, 158, 11, 0.82) 0%, rgba(180, 83, 9, 0.48) 46%, transparent 78%);
+    radial-gradient(62% 72% at 34% 108%, rgba(254, 249, 195, 0.92) 0%, rgba(251, 191, 36, 0.62) 42%, transparent 78%),
+    radial-gradient(65% 68% at 78% 108%, rgba(245, 158, 11, 0.84) 0%, rgba(180, 83, 9, 0.5) 46%, transparent 78%);
 }
+.app[data-search-theme='gold'] .bar-icon-btn { color: #fef08a; }
+.app[data-search-theme='gold'] .chat-send-btn { background: linear-gradient(135deg, #eab308, #f59e0b); }
+.app[data-search-theme='gold'] .bar-home-handle { background: rgba(251, 191, 36, 0.75); }
 
 .chat-bar > *:not(.bar-aurora) {
   position: relative;

@@ -11,6 +11,7 @@ let localBackendPort = null;
 let allowWindowClose = false;
 
 const DEFAULT_MODEL_CONFIG = {
+  ownerName: 'Pranav',
   glassesShape: 'round',
   glassesFrameColor: '#050507',
   glassesLensColor: '#05070c',
@@ -62,8 +63,13 @@ function normalizeModelConfig(raw = {}) {
   const searchBarTheme = ['aurora', 'cyber', 'midnight', 'sunset', 'emerald', 'gold'].includes(raw.searchBarTheme)
     ? raw.searchBarTheme
     : DEFAULT_MODEL_CONFIG.searchBarTheme;
+  const cleanOwnerName =
+    typeof raw.ownerName === 'string' && raw.ownerName.trim()
+      ? raw.ownerName.trim().slice(0, 32)
+      : DEFAULT_MODEL_CONFIG.ownerName;
 
   return {
+    ownerName: cleanOwnerName,
     glassesShape: shape,
     glassesFrameColor: validHex(raw.glassesFrameColor, DEFAULT_MODEL_CONFIG.glassesFrameColor),
     glassesLensColor: validHex(raw.glassesLensColor, DEFAULT_MODEL_CONFIG.glassesLensColor),
@@ -991,7 +997,20 @@ async function executeWindowsTask(name, args = {}) {
     }
 
     case 'read_screen_content': {
-      const out = await runPowerShellScript('read-screen-ocr.ps1', ['-ExcludePid', String(process.pid)], true);
+      let restoredOpacity = false;
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.setOpacity(0);
+        restoredOpacity = true;
+        await new Promise((r) => setTimeout(r, 45));
+      }
+      let out = '';
+      try {
+        out = await runPowerShellScript('read-screen-ocr.ps1', ['-ExcludePid', String(process.pid)], true);
+      } finally {
+        if (restoredOpacity && mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.setOpacity(1);
+        }
+      }
       const parsed = JSON.parse(out);
       const extracted = String(parsed.text || '').trim();
       const clipped = extracted.length > 4500 ? `${extracted.slice(0, 4500)}\n...(truncated)` : extracted;
@@ -1003,6 +1022,24 @@ async function executeWindowsTask(name, args = {}) {
         message: clipped
           ? `Read screen text from "${parsed.activeWindow || 'screen'}".`
           : `Checked screen (${parsed.activeWindow || 'Desktop'}), no text lines found.`
+      };
+    }
+
+    case 'scroll_window': {
+      const direction = String(args.direction || 'down').trim().toLowerCase();
+      const amount = typeof args.amount === 'number' && args.amount > 0 ? Math.min(25, Math.round(args.amount)) : 5;
+      const target = typeof args.target === 'string' ? args.target.trim() : '';
+      const psArgs = ['-Direction', direction, '-Amount', String(amount), '-ExcludePid', String(process.pid)];
+      if (target) {
+        psArgs.push('-Target', target);
+      }
+      const out = await runPowerShellScript('scroll-window.ps1', psArgs, true);
+      return {
+        ok: true,
+        direction,
+        amount,
+        detail: out,
+        message: `Scrolled ${direction}${target ? ` in ${target}` : ''}.`
       };
     }
 
@@ -2038,11 +2075,15 @@ function startLocalBackendServer() {
       res.end(JSON.stringify({ ok: false, error: 'Not found' }));
     });
 
-    server.listen(0, '127.0.0.1', () => {
+    const finishListen = () => {
       const addr = server.address();
       localBackendPort = addr && typeof addr === 'object' ? addr.port : null;
       resolve();
+    };
+    server.once('error', () => {
+      server.listen(0, '127.0.0.1', finishListen);
     });
+    server.listen(47832, '127.0.0.1', finishListen);
   });
 }
 

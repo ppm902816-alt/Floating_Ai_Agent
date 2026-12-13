@@ -101,6 +101,7 @@ let isModelHidden = false;
 localStorage.removeItem(HIDE_MODEL_STORAGE_KEY);
 let isRgbEnabled = localStorage.getItem(RGB_GLOW_STORAGE_KEY) !== 'false';
 const DEFAULT_MODEL_CONFIG = {
+  ownerName: 'Pranav',
   glassesShape: 'round',
   glassesFrameColor: '#050507',
   glassesLensColor: '#05070c',
@@ -127,6 +128,8 @@ const DEFAULT_MODEL_CONFIG = {
 };
 let targetArmatureYawRad = 0;
 let autoSpinYawRad = 0;
+let lastAppliedModelConfigJson = '';
+let modelSyncTimer = null;
 let currentModelConfig = { ...DEFAULT_MODEL_CONFIG };
 const avatarHeadMaterials = [];
 const avatarBodyMaterials = [];
@@ -1432,13 +1435,19 @@ function attachNecklaceToNeck(config = currentModelConfig) {
 }
 
 function applyModelCustomization(config = {}) {
-  currentModelConfig = { ...DEFAULT_MODEL_CONFIG, ...config };
+  const next = { ...DEFAULT_MODEL_CONFIG, ...config };
+  const nextJson = JSON.stringify(next);
+  currentModelConfig = next;
+  lastAppliedModelConfigJson = nextJson;
 
-  if (typeof config.showRgbAura === 'boolean') {
-    setRgbEnabled(config.showRgbAura, false);
+  if (typeof next.showRgbAura === 'boolean') {
+    setRgbEnabled(next.showRgbAura, false);
   }
-  if (currentModelConfig.searchBarTheme) {
-    appEl.dataset.searchTheme = currentModelConfig.searchBarTheme;
+  if (next.searchBarTheme) {
+    appEl.dataset.searchTheme = next.searchBarTheme;
+  }
+  if (next.ownerName) {
+    geminiClient.setOwnerName?.(next.ownerName);
   }
 
   const yawDeg = Number(currentModelConfig.viewAngle ?? 0);
@@ -2234,6 +2243,7 @@ function resolveAppIconEmoji(callName, args = {}, result = {}) {
   if (callName === 'open_whatsapp_chat') return { emoji: '💬', label: 'WhatsApp' };
   if (callName === 'play_youtube_video') return { emoji: '▶️', label: 'YouTube' };
   if (callName === 'read_screen_content') return { emoji: '👁️', label: 'Reading Screen' };
+  if (callName === 'scroll_window') return { emoji: '🖱️', label: 'Scrolling' };
   if (callName === 'open_in_vscode') return { emoji: '💻', label: 'VS Code' };
   if (callName === 'focus_window') return { emoji: '🪟', label: 'Window Open' };
 
@@ -2299,14 +2309,15 @@ const geminiClient = new GeminiLiveClient({
       isConnected = true;
       if (detail !== 'resumed' && !hasGreetedThisLaunch) {
         hasGreetedThisLaunch = true;
+        const owner = (currentModelConfig.ownerName || 'Pranav').trim() || 'Pranav';
         // Friendly greeting whenever Ganpat opens
         triggerHandGesture('handup', 2.4, false);
-        showReactionEmoji('👋', 'Hello Pranav', 3200);
+        showReactionEmoji('👋', `Hello ${owner}`, 3200);
         triggerGlossyRocketFx(true, 2400);
         window.setTimeout(() => {
           if (isConnected) {
             geminiClient.sendText(
-              '[STARTUP GREETING]: Greet Pranav immediately on opening by saying ONLY this exact sentence once warmly: "Hello Pranav, I am Ganpat, how I can help you?"'
+              `[STARTUP GREETING]: Greet ${owner} immediately on opening by saying ONLY this exact sentence once warmly: "Hello ${owner}, I am Ganpat, how I can help you?"`
             );
           }
         }, 80);
@@ -2645,7 +2656,7 @@ const geminiClient = new GeminiLiveClient({
       triggerHandGesture('reading', 3.4, false);
     } else if (call.name === 'type_or_press_keys' || (call.name === 'vscode_edit_code' && !['open', 'open_file', 'open_folder', 'focus'].includes(String(call.args?.action || '').toLowerCase()))) {
       triggerHandGesture('typing', 3.2, false);
-    } else if (call.name === 'open_file_or_folder' || call.name === 'open_in_vscode' || call.name === 'focus_window') {
+    } else if (call.name === 'open_file_or_folder' || call.name === 'open_in_vscode' || call.name === 'focus_window' || call.name === 'scroll_window') {
       triggerHandGesture('pointing', 2.4, false);
     }
     const result = await window.electronAPI.runWindowsTask(call.name, call.args);
@@ -2657,7 +2668,8 @@ const geminiClient = new GeminiLiveClient({
         call.name !== 'vscode_edit_code' &&
         call.name !== 'open_file_or_folder' &&
         call.name !== 'open_in_vscode' &&
-        call.name !== 'focus_window'
+        call.name !== 'focus_window' &&
+        call.name !== 'scroll_window'
       ) {
         triggerHandGesture('thumbup', 2.0, false);
       }
@@ -2775,7 +2787,8 @@ async function handleConnectToggle() {
     }
 
     await geminiClient.connect(savedKey, {
-      memorySummary: formatChatMemoryForPrompt()
+      memorySummary: formatChatMemoryForPrompt(),
+      ownerName: currentModelConfig.ownerName || 'Pranav'
     });
   } catch (err) {
     resetAudioPlaybackBuffer();
@@ -3090,9 +3103,37 @@ function registerEventListeners() {
     applyModelCustomization(config);
   });
 
+  const syncModelConfigFromStore = async () => {
+    try {
+      const cfg = await window.electronAPI?.getModelConfig?.();
+      if (!cfg) return;
+      const mergedJson = JSON.stringify({ ...DEFAULT_MODEL_CONFIG, ...cfg });
+      if (mergedJson !== lastAppliedModelConfigJson) {
+        applyModelCustomization(cfg);
+      }
+    } catch {
+      // Ignore sync error
+    }
+  };
+  window.addEventListener('focus', syncModelConfigFromStore);
+  modelSyncTimer = window.setInterval(syncModelConfigFromStore, 1100);
+
   const unsubscribeModelAction = window.electronAPI?.onModelAction?.((payload) => {
     if (payload?.gesture && hasRealAvatar) {
       triggerHandGesture(payload.gesture, 3.0, false);
+    }
+    if (payload?.action === 'greet') {
+      const owner = (currentModelConfig.ownerName || 'Pranav').trim() || 'Pranav';
+      triggerHandGesture('handup', 2.4, false);
+      showReactionEmoji('👋', `Hello ${owner}`, 3200);
+      triggerGlossyRocketFx(true, 2400);
+      if (isConnected) {
+        geminiClient.sendText(
+          `[STARTUP GREETING]: Greet ${owner} immediately by saying ONLY this exact sentence once warmly: "Hello ${owner}, I am Ganpat, how I can help you?"`
+        );
+      } else {
+        showToast(`Greeting preview: "Hello ${owner}, I am Ganpat, how I can help you?"`, 3200, true);
+      }
     }
   });
 
@@ -3375,6 +3416,11 @@ function registerEventListeners() {
     unsubscribeSleepShutdown?.();
     unsubscribeModelConfig?.();
     unsubscribeModelAction?.();
+    window.removeEventListener('focus', syncModelConfigFromStore);
+    if (modelSyncTimer !== null) {
+      clearInterval(modelSyncTimer);
+      modelSyncTimer = null;
+    }
     window.removeEventListener('keydown', handleShortcutKeydown);
     flushPendingMemoryTurns();
     stopSpeakingGestures();

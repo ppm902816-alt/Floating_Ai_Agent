@@ -480,6 +480,38 @@
         box-shadow: inset 0 -4px 13px rgba(253, 224, 71, 0.46), 0 8px 26px rgba(217, 119, 6, 0.35);
       }
 
+      .text-input {
+        width: 100%;
+        padding: 10px 12px;
+        border-radius: 10px;
+        background: rgba(15, 23, 42, 0.9);
+        border: 1px solid var(--panel-border);
+        color: var(--text);
+        font-size: 13.5px;
+        outline: none;
+      }
+
+      .text-input:focus {
+        border-color: var(--accent);
+      }
+
+      .greet-row {
+        display: grid;
+        grid-template-columns: 1fr auto;
+        gap: 10px;
+        align-items: center;
+      }
+
+      .greet-preview {
+        margin-top: 8px;
+        padding: 9px 12px;
+        border-radius: 10px;
+        background: rgba(56, 189, 248, 0.1);
+        border: 1px solid rgba(56, 189, 248, 0.25);
+        font-size: 12.5px;
+        color: #bae6fd;
+      }
+
       .toast {
         position: fixed;
         bottom: 20px;
@@ -537,6 +569,21 @@
       </div>
 
       <div class="grid">
+        <!-- Owner Greeting Name Card -->
+        <section class="card wide">
+          <h2>👋 Greeting &amp; Owner Name</h2>
+          <div class="field">
+            <div class="field-row">
+              <label for="ownerName">Your Name (used in first greeting instead of "Pranav")</label>
+            </div>
+            <div class="greet-row">
+              <input id="ownerName" class="text-input" type="text" maxlength="32" placeholder="Pranav" />
+              <button id="btn-test-greet" class="btn primary" type="button">🔊 Speak Greeting</button>
+            </div>
+            <div id="greet-preview" class="greet-preview">First sentence: "Hello Pranav, I am Ganpat, how I can help you?"</div>
+          </div>
+        </section>
+
         <!-- Search Bar Themes Card -->
         <section class="card wide">
           <h2>🔍 Search &amp; Chat Bar Themes</h2>
@@ -772,6 +819,7 @@
 
     <script>
       const DEFAULT_CONFIG = {
+        ownerName: 'Pranav',
         glassesShape: 'round',
         glassesFrameColor: '#050507',
         glassesLensColor: '#05070c',
@@ -979,13 +1027,28 @@
         document.getElementById('showChain').checked = Boolean(currentConfig.showChain);
         document.getElementById('showRgbAura').checked = Boolean(currentConfig.showRgbAura);
         document.getElementById('autoRotate').checked = Boolean(currentConfig.autoRotate);
+
+        const nameInput = document.getElementById('ownerName');
+        const safeName = (currentConfig.ownerName || 'Pranav').trim() || 'Pranav';
+        if (nameInput) nameInput.value = safeName;
+        updateGreetingPreview(safeName);
+      }
+
+      function updateGreetingPreview(rawName) {
+        const clean = String(rawName || '').trim() || 'Pranav';
+        const previewEl = document.getElementById('greet-preview');
+        if (previewEl) {
+          previewEl.textContent = `First sentence: "Hello ${clean}, I am Ganpat, how I can help you?"`;
+        }
       }
 
       function readForm() {
         const activeShape = document.querySelector('#glasses-shape-group .seg-btn.active')?.dataset.shape || 'round';
         const activeChain = document.querySelector('#chain-style-group .seg-btn.active')?.dataset.chain || 'layered';
         const activeSearch = document.querySelector('#search-theme-grid .search-theme-card.active')?.dataset.searchTheme || 'aurora';
+        const rawOwner = (document.getElementById('ownerName')?.value || '').trim();
         return {
+          ownerName: rawOwner || 'Pranav',
           glassesShape: activeShape,
           glassesFrameColor: document.getElementById('glassesFrameColor').value,
           glassesLensColor: document.getElementById('glassesLensColor').value,
@@ -1105,6 +1168,7 @@
       });
 
       [
+        'ownerName',
         'glassesFrameColor',
         'glassesLensColor',
         'glassesLensOpacity',
@@ -1129,7 +1193,9 @@
         const el = document.getElementById(id);
         if (!el) return;
         el.addEventListener('input', () => {
-          if (id === 'glassesLensOpacity') {
+          if (id === 'ownerName') {
+            updateGreetingPreview(el.value);
+          } else if (id === 'glassesLensOpacity') {
             document.getElementById('val-opacity').textContent = `${Math.round(Number(el.value) * 100)}%`;
           } else if (id === 'hairDarkness') {
             document.getElementById('val-hair').textContent = `${Math.round(Number(el.value) * 100)}%`;
@@ -1144,13 +1210,31 @@
         el.addEventListener('change', () => pushConfig(true));
       });
 
+      document.getElementById('btn-test-greet')?.addEventListener('click', async () => {
+        await pushConfig(true);
+        try {
+          const res = await fetch('/api/model-action', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'greet' })
+          });
+          if (res.ok) {
+            const clean = (document.getElementById('ownerName')?.value || '').trim() || 'Pranav';
+            showToast(`Speaking: "Hello ${clean}..."`);
+          }
+        } catch {
+          showToast('Start Ganpat app to speak greeting.');
+        }
+      });
+
       document.querySelectorAll('.preset-chip').forEach((chip) => {
         chip.addEventListener('click', () => {
           const preset = PRESETS[chip.dataset.preset];
           if (!preset) return;
+          const preservedOwner = (document.getElementById('ownerName')?.value || currentConfig.ownerName || 'Pranav').trim() || 'Pranav';
           document.querySelectorAll('.preset-chip').forEach((c) => c.classList.remove('active'));
           chip.classList.add('active');
-          renderForm(preset);
+          renderForm({ ...preset, ownerName: preservedOwner });
           pushConfig(true);
         });
       });

@@ -1,4 +1,4 @@
-$nativeDll = Join-Path $env:TEMP 'ganpat_native_v1.dll'
+$nativeDll = Join-Path $env:TEMP 'ganpat_native_v2.dll'
 
 if (-not ([System.Management.Automation.PSTypeName]'GanpatWinApi').Type) {
   if (-not (Test-Path -LiteralPath $nativeDll)) {
@@ -72,6 +72,40 @@ public static class GanpatWinApi {
     System.Threading.Thread.Sleep(40);
     mouse_event(0x0002, 0, 0, 0, UIntPtr.Zero);
     mouse_event(0x0004, 0, 0, 0, UIntPtr.Zero);
+  }
+
+  public static void ScrollWheel(bool horizontal, int notches) {
+    uint flag = horizontal ? 0x1000u : 0x0800u;
+    int delta = notches * 120;
+    mouse_event(flag, 0, 0, unchecked((uint)delta), UIntPtr.Zero);
+  }
+
+  public static string GetTopUserWindowTitle(int excludePid) {
+    IntPtr fg = GetForegroundWindow();
+    if (fg != IntPtr.Zero) {
+      uint fgPid = 0;
+      GetWindowThreadProcessId(fg, out fgPid);
+      if (excludePid <= 0 || fgPid != (uint)excludePid) {
+        StringBuilder sb = new StringBuilder(512);
+        GetWindowText(fg, sb, sb.Capacity);
+        string t = sb.ToString().Trim();
+        if (!string.IsNullOrEmpty(t) && t != "G.A.N.P.A.T." && t != "J.A.R.V.I.S.") return t;
+      }
+    }
+    string foundTitle = "";
+    EnumWindows(delegate(IntPtr hWnd, IntPtr lParam) {
+      if (!IsWindowVisible(hWnd) || IsIconic(hWnd)) return true;
+      uint pid = 0;
+      GetWindowThreadProcessId(hWnd, out pid);
+      if (excludePid > 0 && pid == (uint)excludePid) return true;
+      StringBuilder sb = new StringBuilder(512);
+      GetWindowText(hWnd, sb, sb.Capacity);
+      string t = sb.ToString().Trim();
+      if (string.IsNullOrEmpty(t) || t == "G.A.N.P.A.T." || t == "J.A.R.V.I.S." || t == "Program Manager") return true;
+      foundTitle = t;
+      return false;
+    }, IntPtr.Zero);
+    return foundTitle;
   }
 
   public static void EnsureUserWindowFocused(int excludePid) {

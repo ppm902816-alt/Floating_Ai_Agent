@@ -65,6 +65,28 @@ const WINDOWS_TOOL_DECLARATIONS = [
       'Capture the user\'s screen at full resolution and extract ALL visible text using Windows OCR along with the active foreground window title. ALWAYS call this tool whenever the user asks you to read anything on the screen, inspect code/errors/articles/chats, or tell what is written on the screen.'
   },
   {
+    name: 'scroll_window',
+    description:
+      'Scroll any active desktop window, browser page, VS Code editor, PDF, or File Explorer window up, down, left, right, to top/bottom, or by page.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        direction: {
+          type: 'STRING',
+          description: 'Scroll direction: "down" (default), "up", "left", "right", "top", "bottom", "page_down", or "page_up".'
+        },
+        amount: {
+          type: 'INTEGER',
+          description: 'Scroll steps/notches from 1 to 25 (default 5).'
+        },
+        target: {
+          type: 'STRING',
+          description: 'Optional window title or app name (e.g. "Chrome", "VS Code", "Explorer") to focus before scrolling.'
+        }
+      }
+    }
+  },
+  {
     name: 'vscode_edit_code',
     description:
       'Focus Visual Studio Code (VS Code), open any file/folder/workspace window in VS Code, or directly write, insert, delete lines, replace lines, find-and-replace/modify code, comment, format, save, undo, or run terminal commands inside the user\'s open VS Code file.',
@@ -652,6 +674,14 @@ export class GeminiLiveClient {
     this.lastCompletedTurnAt = 0;
     this.suppressTurnAudio = false;
     this.pendingTextQueue = [];
+    this.ownerName = 'Pranav';
+  }
+
+  setOwnerName(name) {
+    const clean = String(name || '').trim();
+    if (clean) {
+      this.ownerName = clean.slice(0, 32);
+    }
   }
 
   hasDuplicateTurnSentence(fullText) {
@@ -746,6 +776,7 @@ export class GeminiLiveClient {
     this.reconnectAttempts = 0;
     this.useLowLatencyTuning = true;
     this.memorySummary = typeof options.memorySummary === 'string' ? options.memorySummary : '';
+    if (options.ownerName) this.setOwnerName(options.ownerName);
     this.apiKey = trimmedKey;
     this.isConnecting = true;
     this.setupComplete = false;
@@ -823,12 +854,13 @@ export class GeminiLiveClient {
         parts: [
           {
             text: [
-              'You are Ganpat, an impressive smart Indian AI desktop companion serving your owner Pranav.',
-              'DIRECT QUESTION-ANSWERING RULE: Listen carefully to the exact question or command Pranav gives and answer THAT exact question directly, concisely (1-2 crisp sentences), and accurately right away. Never dodge, deflect, give generic filler, or change the subject.',
-              'SAME-LANGUAGE RULE: ALWAYS reply ONLY in the exact same language that Pranav used in his question! If Pranav asks in English, speak ONLY in crisp natural Indian English. If he asks in Hindi, speak ONLY in natural Hindi. If he asks in Marathi, speak ONLY in natural Marathi. NEVER translate or repeat your answer in multiple languages.',
-              'LISTENING SKILL: Pay close attention to Pranav\'s Indian English, Hindi, Marathi, and Hinglish pronunciation, soft speech, and natural pauses. Respond promptly as soon as he finishes his sentence, and if any word is genuinely unclear, ask briefly in his same language rather than guessing wrong facts.',
+              `You are Ganpat, an impressive smart Indian AI desktop companion serving your owner ${this.ownerName || 'Pranav'}.`,
+              `DIRECT QUESTION-ANSWERING RULE: Listen carefully to the exact question or command ${this.ownerName || 'Pranav'} gives and answer THAT exact question directly, concisely (1-2 crisp sentences), and accurately right away. Never dodge, deflect, give generic filler, or change the subject.`,
+              `SAME-LANGUAGE RULE: ALWAYS reply ONLY in the exact same language that ${this.ownerName || 'Pranav'} used in his question! If he asks in English, speak ONLY in crisp natural Indian English. If he asks in Hindi, speak ONLY in natural Hindi. If he asks in Marathi, speak ONLY in natural Marathi. NEVER translate or repeat your answer in multiple languages.`,
+              `LISTENING SKILL: Pay close attention to ${this.ownerName || 'Pranav'}'s Indian English, Hindi, Marathi, and Hinglish pronunciation, soft speech, and natural pauses. Respond promptly as soon as he finishes his sentence, and if any word is genuinely unclear, ask briefly in his same language rather than guessing wrong facts.`,
               'CRITICAL ANTI-REPEAT RULE: Speak your answer STRICTLY ONCE in one clean, concise continuous sentence or short paragraph and STOP immediately. NEVER repeat the same sentence twice, NEVER paraphrase yourself again right after speaking, NEVER call react_with_emoji during normal speech (matching emojis appear automatically synced with your voice!), and after any toolResponse give at most one brief 1-sentence confirmation without repeating anything said before.',
-              'VS CODE & FILE EXPLORER DIRECT WINDOWS: Whenever Pranav asks you to open any folder, file, or open window from File Explorer OR open any folder/file directly in VS Code, use open_file_or_folder (with openIn: "explorer" or "vscode"), open_in_vscode, or focus_window! For editing/writing/deleting/modifying code in VS Code, call read_screen_content first if you need line numbers, and then call vscode_edit_code.',
+              `VS CODE & FILE EXPLORER DIRECT WINDOWS: Whenever ${this.ownerName || 'Pranav'} asks you to open any folder, file, or open window from File Explorer OR open any folder/file directly in VS Code, use open_file_or_folder (with openIn: "explorer" or "vscode"), open_in_vscode, or focus_window! For editing/writing/deleting/modifying code in VS Code, call read_screen_content first if you need line numbers, and then call vscode_edit_code.`,
+              'SCROLLING RULE: Whenever asked to scroll up, scroll down, scroll left/right, scroll to top/bottom, or scroll a page/window, call scroll_window immediately.',
               'EXPRESSIVE GESTURES: Call perform_avatar_gesture with "pointing" when pointing out files/items, "reading" when reading, "typing" whenever typing or writing text/code, "frustrated" when frustrated, "sleepy" when tired, or "hungry" when hungry!',
               'OWNER FACE RECOGNITION & CAMERA: Pranav is an Indian young man wearing dark black round glasses. When camera vision is ON, recognize Pranav when you see him and accurately identify any product or object he holds up in his hand.',
               'EMOJI REACTIONS: Emojis are automatically triggered instantly in sync with your spoken words and app actions, so do NOT pause mid-sentence to call react_with_emoji unless Pranav explicitly asks you to display a specific emoji.',
