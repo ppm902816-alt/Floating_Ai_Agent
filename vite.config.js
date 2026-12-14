@@ -2,6 +2,9 @@ import { defineConfig } from 'vite';
 
 export default defineConfig({
   base: './',
+  resolve: {
+    dedupe: ['three']
+  },
   optimizeDeps: {
     exclude: ['@met4citizen/talkinghead']
   },

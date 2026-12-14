@@ -1,3 +1,7 @@
+param(
+  [switch]$EnableAutoStart
+)
+
 $ErrorActionPreference = 'Stop'
 
 $projectDir = 'D:\floating-ai-avatar'
@@ -33,7 +37,15 @@ $desktopLink = Join-Path $desktopDir 'J.A.R.V.I.S.lnk'
 $startupLink = Join-Path $startupDir 'J.A.R.V.I.S.lnk'
 
 New-JarvisShortcut -LinkPath $desktopLink -Hotkey 'CTRL+ALT+J'
-New-JarvisShortcut -LinkPath $startupLink
+
+if ($EnableAutoStart) {
+  New-JarvisShortcut -LinkPath $startupLink
+  Write-Output "STARTUP_SHORTCUT=$startupLink"
+} else {
+  if (Test-Path $startupLink) {
+    Remove-Item -Force $startupLink
+  }
+  Write-Output "STARTUP_SHORTCUT=DISABLED"
+}
 
 Write-Output "DESKTOP_SHORTCUT=$desktopLink"
-Write-Output "STARTUP_SHORTCUT=$startupLink"

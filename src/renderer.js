@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { TalkingHead } from '@met4citizen/talkinghead';
+import { LipsyncEn } from '@met4citizen/talkinghead/modules/lipsync-en.mjs';
 import { GeminiLiveClient } from './gemini-live.js';
 
 const API_KEY_STORAGE_KEY = 'gemini_live_api_key';
@@ -1680,7 +1681,7 @@ function registerCustomGestures() {
 
 async function initAvatar() {
   head = new TalkingHead(avatarContainer, {
-    lipsyncModules: ['en'],
+    lipsyncModules: [],
     cameraView: 'upper',
     cameraDistance: 0.62,
     cameraY: 0.02,
@@ -1793,7 +1794,9 @@ async function initAvatar() {
     }
   });
 
-  // Ensure WebGL clear alpha is fully transparent
+  // Ensure WebGL clear alpha is fully transparent and pre-load bundled English lipsync
+  head.lipsync = head.lipsync || {};
+  head.lipsync.en = new LipsyncEn();
   head.renderer.setClearColor(0x000000, 0);
 
   const hasCustomAvatar = await checkAssetExists('./avatar.glb');
@@ -2293,6 +2296,7 @@ function stopSpeakingGestures() {
 
 const geminiClient = new GeminiLiveClient({
   onStatusChange: (status, detail) => {
+    console.info('[Renderer] Live status:', status, detail || '');
     if (status === 'connecting') {
       isConnecting = true;
       isConnected = false;
@@ -2791,6 +2795,7 @@ async function handleConnectToggle() {
       ownerName: currentModelConfig.ownerName || 'Pranav'
     });
   } catch (err) {
+    console.warn('[Renderer] Connect failed:', err?.message || err);
     resetAudioPlaybackBuffer();
     geminiClient.setAvatarSpeaking(false);
     if (head?.isStreaming) {

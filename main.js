@@ -10,6 +10,8 @@ let mainWindow = null;
 let localBackendPort = null;
 let allowWindowClose = false;
 
+app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
+
 const DEFAULT_MODEL_CONFIG = {
   ownerName: 'Pranav',
   glassesShape: 'round',
