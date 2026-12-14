@@ -10,7 +10,8 @@ Ganpat lives on your Windows desktop with click-through transparency, synchroniz
 
 <video src="assets/ganpat-demo.mp4" controls width="100%"></video>
 
-> If the embedded player does not render in your viewer, open or download **[`assets/ganpat-demo.mp4`](assets/ganpat-demo.mp4)** directly (`1280x720`, `24fps`, `45s`, narrated voiceover).  
+> If the embedded player does not render in your viewer, open or download **[`assets/ganpat-demo.mp4`](assets/ganpat-demo.mp4)** directly (`1280x720`, `24fps`, `43s`, narrated voiceover).  
+> 📱 **Instagram Setup Reel (GitHub to Windows):** Download **[`assets/ganpat-instagram-setup.mp4`](assets/ganpat-instagram-setup.mp4)** (`1080x1920`, `9:16` vertical, `38s` narrated step-by-step walkthrough).  
 > 📄 **Complete All-In-One PDF Guide:** Download **[`assets/Ganpat-Complete-Guide.pdf`](assets/Ganpat-Complete-Guide.pdf)** for setup, all 27 commands, Model Studio themes, and architecture in one document.
 
 ### What the Video Demonstrates
@@ -84,7 +85,8 @@ Save it at `public/avatar.glb`.
 
 ## Project Structure
 
-- `assets/ganpat-demo.mp4` — 45s HD narrated showcase video generated via `node scripts/record-demo.cjs` (`demo-video.html`, `scripts/demo-video.js`, `scripts/demo-electron.cjs`, `scripts/make-demo-audio.py`, `scripts/make-demo-voiceover.ps1`).
+- `assets/ganpat-demo.mp4` — HD narrated showcase video generated via `node scripts/record-demo.cjs` (`demo-video.html`, `scripts/demo-video.js`, `scripts/demo-electron.cjs`, `scripts/make-demo-audio.py`, `scripts/make-demo-voiceover.ps1`).
+- `assets/ganpat-instagram-setup.mp4` — `1080x1920` (`9:16`) vertical Instagram Reels GitHub-to-Windows setup tutorial with voiceover & music generated via `node scripts/record-reel.cjs` (`demo-reel.html`, `scripts/demo-reel.js`, `scripts/demo-reel-electron.cjs`, `scripts/make-reel-audio.py`, `scripts/make-reel-voiceover.ps1`).
 - `assets/Ganpat-Complete-Guide.pdf` — 4-page all-in-one PDF documentation generated via `node scripts/make-guide-pdf.cjs`.
 - `main.js` — Electron main process: frameless transparent window, global `Ctrl+Shift+M` shortcut, silent `desktopCapturer` handler, local HTTP backend (`/api/edit-image`, `/api/generate-image`, `/api/model-studio`), sleeping close hook, and Windows/VS Code task runner.
 - `preload.js` — `contextBridge` exposing `electronAPI` safely with `contextIsolation: true`.
