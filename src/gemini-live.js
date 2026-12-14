@@ -788,7 +788,7 @@ export class GeminiLiveClient {
 
       await this.startMicrophoneCapture();
       try {
-        await this.startScreenCapture();
+        await this.startScreenCapture(options.screenIntervalMs);
       } catch (screenErr) {
         console.warn('[GeminiLive] Screen capture unavailable; continuing with mic & chat:', screenErr.message);
       }
@@ -1325,7 +1325,8 @@ export class GeminiLiveClient {
     this.silentGain.connect(this.micContext.destination);
   }
 
-  async startScreenCapture() {
+  async startScreenCapture(intervalMs = 3500) {
+    const safeIntervalMs = Math.max(2000, Math.min(15000, Number(intervalMs) || 3500));
     this.screenStream = await navigator.mediaDevices.getDisplayMedia({
       video: {
         frameRate: { ideal: 1, max: 1 },
@@ -1361,10 +1362,10 @@ export class GeminiLiveClient {
 
     this.callbacks.onScreenShareChange?.(true);
 
-    // Balanced 768px JPEG frames every 3.5s (low CPU/WS lag; OCR tool reads full 1080p text)
+    // Balanced 768px JPEG frames every intervalMs (low CPU/WS lag; OCR tool reads full 1080p text)
     this.screenTimer = window.setInterval(() => {
       this.captureAndSendScreenFrame();
-    }, 3500);
+    }, safeIntervalMs);
   }
 
   captureAndSendScreenFrame() {

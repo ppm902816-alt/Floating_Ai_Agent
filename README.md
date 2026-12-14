@@ -39,33 +39,44 @@ Ganpat lives on your Windows desktop with click-through transparency, synchroniz
 
 ---
 
-## Quick Start
+## Quick Start (Easy Setup on Any Laptop)
 
-1. **Install dependencies:**
+### Option A — One Command Directly from GitHub (No Manual Clone Required)
+
+Requires **Node.js 18+** installed on Windows:
+
+```bash
+npx --yes github:ppm902816-alt/Floating_Ai_Agent
+```
+
+### Option B — Clone & Auto-Setup via npm CLI Tool (`bin/ganpat.cjs`)
+
+1. **Clone the repo:**
+
+   ```bash
+   git clone https://github.com/ppm902816-alt/Floating_Ai_Agent.git
+   cd Floating_Ai_Agent
+   ```
+
+2. **One-step install, build, Desktop shortcut, and launch:**
+
+   ```bash
+   npm run setup
+   ```
+
+   Or manually:
 
    ```bash
    npm install
+   npm start        # Automatically builds dist/ if missing, then launches Electron
    ```
 
-2. **Build the production UI bundle:**
+   Optional flags & commands:
+   - `npm run dev` — Hot-reload Vite + Electron dev mode.
+   - `npm run lite` — Enable local lightweight low-CPU/GPU mode (`15fps`, `0.65x` scale, local-only `public/local-perf.json`, untracked by git). Run `npm run lite -- --off` to restore full quality.
+   - `node bin/ganpat.cjs --help` — Show all CLI flags (`--lite`, `--rebuild`, `--shortcut`, `--no-launch`).
 
-   ```bash
-   npm run build
-   ```
-
-3. **Run Ganpat:**
-
-   ```bash
-   npm start
-   ```
-
-   Or start Vite + Electron in hot-reload dev mode:
-
-   ```bash
-   npm run dev
-   ```
-
-4. **Configure your Gemini API key:**
+3. **Configure your Gemini API key:**
    - Open **`+` → `Settings & API Key`** (or the hover gear button) and paste your Google AI Studio Gemini API key (`AIza...`, saved locally in `localStorage` — never committed to git).
    - Click **Connect Live** (auto-connects on launch once a key is saved).
 

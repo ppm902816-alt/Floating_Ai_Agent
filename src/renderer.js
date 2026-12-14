@@ -1679,7 +1679,36 @@ function registerCustomGestures() {
   };
 }
 
+let localPerfConfig = {
+  liteMode: false,
+  modelPixelRatio: 1,
+  modelFPS: 24,
+  screenIntervalMs: 3500
+};
+
+async function loadLocalPerfConfig() {
+  try {
+    const res = await fetch('./local-perf.json', { cache: 'no-store' });
+    if (!res.ok) return;
+    const raw = await res.json();
+    if (raw && typeof raw === 'object') {
+      const mpr = Number(raw.modelPixelRatio);
+      const fps = Number(raw.modelFPS);
+      const scr = Number(raw.screenIntervalMs);
+      localPerfConfig = {
+        liteMode: Boolean(raw.liteMode),
+        modelPixelRatio: Number.isFinite(mpr) ? Math.min(1.5, Math.max(0.45, mpr)) : 1,
+        modelFPS: Number.isFinite(fps) ? Math.min(30, Math.max(10, Math.round(fps))) : 24,
+        screenIntervalMs: Number.isFinite(scr) ? Math.min(15000, Math.max(2500, Math.round(scr))) : 3500
+      };
+    }
+  } catch {
+    // No local performance override; use default settings
+  }
+}
+
 async function initAvatar() {
+  await loadLocalPerfConfig();
   head = new TalkingHead(avatarContainer, {
     lipsyncModules: [],
     cameraView: 'upper',
@@ -1688,11 +1717,11 @@ async function initAvatar() {
     cameraRotateEnable: false,
     cameraPanEnable: false,
     cameraZoomEnable: false,
-    modelPixelRatio: 1,
-    modelFPS: 24,
+    modelPixelRatio: localPerfConfig.modelPixelRatio,
+    modelFPS: localPerfConfig.modelFPS,
     avatarMood: 'happy',
-    avatarIdleEyeContact: 0.45,
-    avatarSpeakingEyeContact: 0.75,
+    avatarIdleEyeContact: localPerfConfig.liteMode ? 0.25 : 0.45,
+    avatarSpeakingEyeContact: localPerfConfig.liteMode ? 0.55 : 0.75,
     lightAmbientColor: 0xffffff,
     lightAmbientIntensity: 1.9,
     lightDirectColor: 0xfef3c7,
@@ -1799,20 +1828,63 @@ async function initAvatar() {
   head.lipsync.en = new LipsyncEn();
   head.renderer.setClearColor(0x000000, 0);
 
+  const tryLoadGlbAvatar = async (url) => {
+    await head.showAvatar({
+      url,
+      body: 'M',
+      avatarMood: 'happy',
+      lipsyncLang: 'en',
+      retarget: {
+        Neck: { z: -0.01, rx: -0.15 },
+        Neck1: { z: -0.01, rx: -0.15 },
+        Neck2: { z: -0.01, rx: -0.15 },
+        LeftShoulder: { rz: -0.3 },
+        RightShoulder: { rz: 0.3 },
+        scaleToEyesLevel: 1.0,
+        origin: { y: -0.1 }
+      },
+      baseline: {
+        headRotateX: -0.04,
+        eyeBlinkLeft: 0.05,
+        eyeBlinkRight: 0.05
+      }
+    });
+    hasRealAvatar = true;
+    registerCustomGestures();
+    avatarHeadMaterials.length = 0;
+    avatarBodyMaterials.length = 0;
+    avatarOutfitTopMaterials.length = 0;
+    avatarOutfitBottomMaterials.length = 0;
+    head.armature?.traverse((obj) => {
+      if (!obj.isMesh || !obj.material) return;
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      for (const mat of mats) {
+        if (mat.name === 'AvatarHead') {
+          avatarHeadMaterials.push(mat);
+        } else if (mat.name === 'AvatarBody') {
+          avatarBodyMaterials.push(mat);
+        } else if (mat.name === 'outfit_top') {
+          avatarOutfitTopMaterials.push(mat);
+        } else if (mat.name === 'outfit_bottom') {
+          avatarOutfitBottomMaterials.push(mat);
+        }
+      }
+    });
+    applyModelCustomization(currentModelConfig);
+    if (localPerfConfig.liteMode) {
+      if (head.scene) head.scene.environment = null;
+      if (head.lightAmbient) head.lightAmbient.intensity = 2.6;
+    } else {
+      createArcReactorBackdrop();
+    }
+    fallbackBanner.classList.add('hidden');
+    head.start();
+  };
+
   const hasCustomAvatar = await checkAssetExists('./avatar.glb');
   if (hasCustomAvatar) {
     try {
-      await head.showAvatar({
-        url: './avatar.glb',
-        body: 'M',
-        avatarMood: 'happy',
-        lipsyncLang: 'en'
-      });
-      hasRealAvatar = true;
-      registerCustomGestures();
-      createArcReactorBackdrop();
-      fallbackBanner.classList.add('hidden');
-      head.start();
+      await tryLoadGlbAvatar('./avatar.glb');
       return;
     } catch (err) {
       console.warn('[Renderer] Could not load ./avatar.glb:', err);
@@ -1822,52 +1894,7 @@ async function initAvatar() {
   const hasBoyDefault = await checkAssetExists('./boy-default.glb');
   if (hasBoyDefault) {
     try {
-      await head.showAvatar({
-        url: './boy-default.glb',
-        body: 'M',
-        avatarMood: 'happy',
-        lipsyncLang: 'en',
-        retarget: {
-          Neck: { z: -0.01, rx: -0.15 },
-          Neck1: { z: -0.01, rx: -0.15 },
-          Neck2: { z: -0.01, rx: -0.15 },
-          LeftShoulder: { rz: -0.3 },
-          RightShoulder: { rz: 0.3 },
-          scaleToEyesLevel: 1.0,
-          origin: { y: -0.1 }
-        },
-        baseline: {
-          headRotateX: -0.04,
-          eyeBlinkLeft: 0.05,
-          eyeBlinkRight: 0.05
-        }
-      });
-      hasRealAvatar = true;
-      registerCustomGestures();
-      // Cache avatar materials so live Model Studio customizations apply in real time
-      avatarHeadMaterials.length = 0;
-      avatarBodyMaterials.length = 0;
-      avatarOutfitTopMaterials.length = 0;
-      avatarOutfitBottomMaterials.length = 0;
-      head.armature?.traverse((obj) => {
-        if (!obj.isMesh || !obj.material) return;
-        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-        for (const mat of mats) {
-          if (mat.name === 'AvatarHead') {
-            avatarHeadMaterials.push(mat);
-          } else if (mat.name === 'AvatarBody') {
-            avatarBodyMaterials.push(mat);
-          } else if (mat.name === 'outfit_top') {
-            avatarOutfitTopMaterials.push(mat);
-          } else if (mat.name === 'outfit_bottom') {
-            avatarOutfitBottomMaterials.push(mat);
-          }
-        }
-      });
-      applyModelCustomization(currentModelConfig);
-      createArcReactorBackdrop();
-      fallbackBanner.classList.add('hidden');
-      head.start();
+      await tryLoadGlbAvatar('./boy-default.glb');
       return;
     } catch (err) {
       console.warn('[Renderer] Could not load ./boy-default.glb:', err);
@@ -2792,7 +2819,8 @@ async function handleConnectToggle() {
 
     await geminiClient.connect(savedKey, {
       memorySummary: formatChatMemoryForPrompt(),
-      ownerName: currentModelConfig.ownerName || 'Pranav'
+      ownerName: currentModelConfig.ownerName || 'Pranav',
+      screenIntervalMs: localPerfConfig.screenIntervalMs
     });
   } catch (err) {
     console.warn('[Renderer] Connect failed:', err?.message || err);
